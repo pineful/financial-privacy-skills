@@ -21,3 +21,5 @@
 3. 새 출력물을 별도로 열어 모든 페이지의 가림 위치를 눈으로 대조하고, 텍스트 추출/검색과 OCR을 다시 돌린다. 파일 내부에 원인이 된 개체·OCR 층·첨부·메타데이터가 옮겨지지 않았는지 구조도 검사한다. 결과에서 민감정보 누락 또는 복구 가능성이 어느 한 단계라도 나오면 공유를 보류한다. 합성 테스트를 통과해도 자동적인 실제 금융 데이터 반출 승인으로 취급하지 않는다.
 
 근거: [Microsoft 문서 검사](https://support.microsoft.com/en-us/office/collab-files/remove-hidden-data-and-personal-information-by-inspecting-documents-presentations-or-workbooks), [Adobe PDF 가림 및 숨은 데이터 제거](https://helpx.adobe.com/acrobat/desktop/protect-documents/redact-pdfs/redacting-sanitizing.html).
+
+- 일본어 인쇄체 합성 서식의 고정 필드 검증은 저장소의 `scripts/ocr_ja.py`와 `docs/japanese-ocr.ko.md`를 참고한다. 모드는 가로·세로가 별도이며 범용 일본어 PII 가림을 검증한 것이 아니다. OCR 원문을 수집하거나 모델로 전달하지 않는다.
