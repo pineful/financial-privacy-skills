@@ -475,7 +475,7 @@ def main():
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2
     print(json.dumps({**ans,'network_guard':guard}))
-    return 0
+    return 3 if ans['state'] == 'BLOCKED_INCOMPLETE_RESULT' else 0
 
 if __name__=='__main__':
     sys.exit(main())

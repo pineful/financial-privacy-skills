@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — Restore cloud-edited results / 가공 결과 토큰 복원 / 編集結果のトークン復元
+## Unreleased — Strict local verification / 로컬 검증 강화 / ローカル検証の強化
+
+- Block incomplete issued-token sets and incomplete XLSX rows. Reject damaged fixed forms before preparing a minimal payload. Add optional fixed-schema facts, opaque row-order plans and a synthetic-only deadline/receiver regression. No upload is implemented.
 
 - **English:** Add local TXT and values-only XLSX token restoration with multiple independently issued encrypted maps and approval bound to exact result/pair bytes. Keep exact-original restoration separate. Add offline column-name workbook concatenation and opt-in job-ID-only stdio adapters for local Codex, Claude Code, and Gemini CLI. No upload or web chat support; see verification status before enabling any adapter.
 - **한국어:** 로컬에서 발급한 암호화 대조표 여러 개로 가공된 UTF-8 TXT와 단순 XLSX의 토큰을 복원합니다. 결과·대조표 쌍이 승인 후 바뀌면 보류하고, 기존 원본 복원과 구분합니다. 열 이름 기준 오프라인 엑셀 결합과 Codex·Claude Code·Gemini CLI 전용 로컬 중계 구성을 추가합니다. 웹 채팅과 자동 업로드는 지원하지 않습니다.

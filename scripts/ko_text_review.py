@@ -28,7 +28,13 @@ DOB=re.compile(r'(?<!\d)(?P<y>(?:19|20)\d{2})(?:년\s*|\s*[./-]\s*)(?P<m>\d{1,2}
 DOB_SHORT=re.compile(r'(?<!\d)(\d{6}|\d{8})(?!\d)')
 DOB_HINT=re.compile(r'생년월일|출생(?:일|일자)?|생일|태어[난났]|DOB|date of birth',re.I)
 MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
-KIND={'PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','UPSTREAM_PII'}
+# Broader review candidates for leftovers observed in practical tests.
+LANDLINE=re.compile(r'(?<!\d)(?:0(?:2|[3-6][1-5]|70|80)[ \.\-‐–]?)\d{3,4}[ \.\-‐–]?\d{4}(?!\d)')
+LOCAL_PHONE=re.compile(r'(?:전화(?:번호)?|연락처|휴대전화|팩스|TEL|FAX|PHONE)[ \t]*[:：]?[ \t]*(?P<number>\d{3,4}[-‐– ]\d{4})(?![\d-])',re.I)
+ROAD=re.compile(r'(?<![가-힣0-9])(?:[가-힣0-9·]{1,28}(?:대로|번길|로|길))[ \t]+\d{1,5}(?:[ \t]*[-‐–][ \t]*\d{1,5})?(?:[ \t]*(?:번지|번길))?(?!\d)')
+UNIT=re.compile(r'(?<![0-9])(?:[0-9]{1,5}[ \t]*동[ \t,/-]*)?[0-9]{1,5}[ \t]*호(?![가-힣0-9])')
+ADDRESS_HINT=re.compile(r'(?:주소|소재지|거주지|배송지|사업장|ADDRESS)[ \t]*[:：]',re.I)
+KIND={'PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','UPSTREAM_PII'}
 
 def valid_date(y,m,d):
     try:date(int(y),int(m),int(d));return True
@@ -43,6 +49,16 @@ def local_candidates(text):
         n=m['name']
         if n not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
     for m in PHONE.finditer(text):add(m,'PHONE')
+    for m in LANDLINE.finditer(text):add(m,'PHONE')
+    for m in LOCAL_PHONE.finditer(text):add(m,'PHONE','number')
+    roads = list(ROAD.finditer(text))
+    for m in roads:add(m,'ADDRESS_CANDIDATE')
+    for m in UNIT.finditer(text):
+        line_start = text.rfind('\n', 0, m.start())+1
+        before = text[max(line_start,m.start()-120):m.start()]
+        if ADDRESS_HINT.search(before) or any(line_start <= r.end() <= m.start()
+                 and m.start()-r.end() <= 120 for r in roads):
+            add(m,'ADDRESS_CANDIDATE')
     for m in SPOKEN.finditer(text):
         digits=''.join(KD[c] for c in m[0] if c in KD)
         if re.fullmatch(PHONE_PREFIX+r'\d{8}',digits):add(m,'PHONE')

@@ -30,7 +30,7 @@ class ResultCLI(unittest.TestCase):
         self.env['LOCALAPPDATA' if WINDOWS else 'XDG_CONFIG_HOME'] = str(self.p/'keys')
         self.call('setup-local-keys')
 
-    def call(self, *args, ok=True):
+    def call(self, *args, ok=True, blocked=False):
         runner = ('import runpy,sys; sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; '
                   'exec("def reject_network(event,args):\\n'
                   ' if event.startswith(\\\"socket.\\\"): raise RuntimeError(\\\"UNEXPECTED_NETWORK\\\")"); '
@@ -40,8 +40,8 @@ class ResultCLI(unittest.TestCase):
         combined = (p.stdout+p.stderr).decode('utf-8',errors='replace')
         for word in (*SYNTHETIC, 'ZPRIV2_', 'AGE-SECRET-KEY-',str(self.p)):
             self.assertNotIn(word,combined)
-        self.assertEqual(p.returncode,0 if ok else 2,combined)
-        if ok:
+        self.assertEqual(p.returncode,3 if blocked else (0 if ok else 2),combined)
+        if ok or blocked:
             return json.loads(p.stdout)
         self.assertFalse(p.stdout)
 
@@ -66,19 +66,27 @@ class ResultCLI(unittest.TestCase):
         c = self.source('unused', '계좌번호: SYNTHETIC-C\n')
         pasted = self.p/'edited.txt'
         pasted.write_text('Edited B: '+self.token(b[0])+'\nEdited A: '+self.token(a[0])+'\n',encoding='utf-8')
-        plan = self.call('plan-result',pasted,'--pair',*a,'--pair',*c,'--pair',*b)
-        self.assertEqual(plan['state'],'RESULT_PLAN_REVIEW_REQUIRED')
+        plan = self.call('plan-result',pasted,'--pair',*a,'--pair',*c,'--pair',*b,blocked=True)
+        self.assertEqual(plan['state'],'BLOCKED_INCOMPLETE_RESULT')
         self.assertEqual((plan['input_pairs'],plan['matched_tokens'],plan['omitted_tokens']),(3,2,1))
+        self.assertNotIn('approval_digest',plan)
+        incomplete_target = self.p/'incomplete.txt'
+        self.call('restore-result',pasted,'--pair',*a,'--pair',*b,'--pair',*c,
+                  '--approval-digest','0'*64,'--output',incomplete_target,
+                  '--confirm-local-restore',ok=False)
+        self.assertFalse(incomplete_target.exists())
+        plan = self.call('plan-result',pasted,'--pair',*a,'--pair',*b)
+        self.assertEqual(plan['state'],'RESULT_PLAN_REVIEW_REQUIRED')
         target = self.p/'restored.txt'
         options = ('--approval-digest',plan['approval_digest'],'--output',target)
         self.call('restore-result',pasted,'--pair',*b,'--pair',*a,'--pair',*c,*options,ok=False)
         self.assertFalse(target.exists())
-        done = self.call('restore-result',pasted,'--pair',*b,'--pair',*a,'--pair',*c,
+        done = self.call('restore-result',pasted,'--pair',*b,'--pair',*a,
                          *options,'--confirm-local-restore')
         self.assertEqual(done['state'],'RESULT_RESTORED_LOCAL')
         expected = f'Edited B: {SYNTHETIC[1]}\nEdited A: {SYNTHETIC[0]}\n'
         self.assertEqual(target.read_text(encoding='utf-8'),expected)
-        self.call('restore-result',pasted,'--pair',*b,'--pair',*a,'--pair',*c,
+        self.call('restore-result',pasted,'--pair',*b,'--pair',*a,
                   *options,'--confirm-local-restore',ok=False)
         self.assertEqual(target.read_text(encoding='utf-8'),expected)
 
@@ -178,6 +186,23 @@ class ResultCLI(unittest.TestCase):
             w.close()
             self.call('plan-result',result,'--pair',*pair,ok=False)
         self.assertEqual(self.call('plan-result',delivery,'--pair',*pair)['matched_tokens'],2)
+
+    def test_refuses_omitting_a_row_without_private_tokens(self):
+        source = self.p/'with-public-row.xlsx'
+        w = Workbook()
+        w.active.append(['메모','상태'])
+        w.active.append(['계좌번호: '+SYNTHETIC[0],'A'])
+        w.active.append(['보통의 문장','B'])
+        w.save(source)
+        a = self.mask(source,'public-row')
+        prepared = self.p/'prepared.xlsx'
+        self.call('prepare-result-xlsx',a[0],'--output',prepared)
+        w = load_workbook(prepared)
+        w.active.delete_rows(3)
+        result = self.p/'incomplete-row.xlsx'
+        w.save(result)
+        w.close()
+        self.call('plan-result',result,'--pair',*a,ok=False)
 
     def test_unsafe_xlsx_result_refused(self):
         pair,token,handle = self.workbook_pair('source',SYNTHETIC[0])

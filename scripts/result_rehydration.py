@@ -320,6 +320,8 @@ def render_result(raw, kind, slots, emit, positions, row_ids):
                 if not isinstance(ref,str) or not HANDLE_RE.fullmatch(ref) or ref not in row_ids or ref in used_rows:
                     raise ValueError('unknown, missing or repeated row handle')
                 used_rows.add(ref)
+        if used_rows != row_ids:
+            raise ValueError('the result does not contain every original row')
         restored_text = 0
         for sheet, cell in visible_cells(source):
             tracker = trackers[sheet.title]
@@ -363,8 +365,13 @@ def run(result, pairs, reversible, *, expected=None, output=None, confirmed=Fals
     if output is not None and not hmac.compare_digest(approval, expected):
         raise ValueError('result changed since approval')
     present, rendering = render_result(raw, kind, slots, output is not None, positions, row_ids)
-    if not present:
-        raise ValueError('no approved tokens in the result')
+    if present != slots.keys():
+        # Omission is a failed plan, not consent to create an incomplete result.
+        missing = len(slots) - len(present)
+        if output is None and present:
+            return {'state': 'BLOCKED_INCOMPLETE_RESULT', 'input_pairs': len(exact_pairs),
+                    'matched_tokens': len(present), 'omitted_tokens': missing}
+        raise ValueError('incomplete result')
     report = {
         'state': 'RESULT_PLAN_REVIEW_REQUIRED' if output is None else 'RESULT_RESTORED_LOCAL',
         'input_pairs': len(exact_pairs), 'matched_tokens': len(present),

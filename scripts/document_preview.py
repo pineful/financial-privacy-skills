@@ -232,7 +232,8 @@ def inspect(path):
     raw=path.read_bytes()
     if len(raw)>MAX_TEXT:raise ValueError('text bounds')
     text=raw.decode('utf-8-sig')
-    if '\x00' in text:raise ValueError('binary text')
+    if any(c in '\ufffd\ufffe\uffff' or (ord(c) < 32 and c not in '\t\n\r') for c in text):
+        raise ValueError('damaged or binary text')
     if ext=='.txt':return result(line_fields(text))
     if ext=='.ini':return result(ini_form(text))
     if ext in ('.yaml','.yml'):return result(yaml_form(text))
