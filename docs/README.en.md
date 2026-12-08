@@ -20,3 +20,6 @@
 - Test ko, en and ja by changing --lang. The separate evidence archive covers a bounded Korean finance workflow and Korean/English OCR. It is not a claim of arbitrary multilingual detection, Japanese OCR, secure vaults, or native document sanitization.
 
 Check final bytes, filenames, attachments, images, notes, metadata, hidden layers and logs. A cloud model cannot prove what the app transmitted. Real use requires a separately implemented local data processor, independent restore identity, verified egress and your organization's approval. See [security](../SECURITY.md).
+
+## Experimental meeting audio
+See the [audio instructions and examples](meeting-audio.ko.md). The separate redact-meeting-audio skill groups spoken digit/letter fragments for review and can replace a human-approved WAV interval with a beep across both channels. It retains a surname only if the boundary was verified. Local ASR and automatic name boundaries are not bundled. Do not upload recordings or timestamps containing real secrets.

@@ -1,0 +1,7 @@
+[
+ {"start_ms": 30, "end_ms": 250, "text": "인증번호", "speaker": "A"},
+ {"start_ms": 400, "end_ms": 500, "text": "하나", "speaker": "A"},
+ {"start_ms": 900, "end_ms": 1000, "text": "둘", "speaker": "B"},
+ {"start_ms": 1300, "end_ms": 1400, "text": "삼", "speaker": "A"},
+ {"start_ms": 1900, "end_ms": 2000, "text": "사", "speaker": "B"}
+]
