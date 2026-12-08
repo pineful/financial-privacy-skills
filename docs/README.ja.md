@@ -16,4 +16,13 @@
 日本語は案内文書・固定の合成テキスト例を提供しています。日本語の一般的な個人情報検出や OCR は未検証です。別添の 100 件の試験は韓国語金融業務の限定例で、外部 AI に送っていません。実運用では、別権限のローカル処理と送信前検査を実装してください。
 
 ## 会議音声（試作）
-[音声の操作方法と合成サンプル](meeting-audio.ko.md)。分かれて読み上げた数字・文字を要確認候補としてまとめ、人が確認した WAV の時間部分をビープ音に置換します。姓と名の境界を確認できる場合に限り、姓を残せます。音声認識や自動境界判定は含みません。
+[音声の操作方法と合成サンプル](meeting-audio.ko.md)。分かれて読み上げた数字・文字を要確認候補としてまとめ、人が確認した WAV の時間部分をビープ音に置換します。姓と名の境界を確認できる場合に限り、姓を残せます。オプションのローカル音声認識 CLI は確認用 WAV を作成します。モデル本体と姓・名の自動境界判定は含みません。
+
+### 任意のローカル音声認識・試聴用ファイル作成
+専用の Python 環境に `faster-whisper==1.2.1` をインストールし、[ローカルモデル](https://huggingface.co/Systran/faster-whisper-tiny)の同じリビジョンにある model.bin、config.json、tokenizer.json、vocabulary.txt を事前にそろえます。原音声を 16 kHz / 16-bit PCM WAV（モノラルまたはステレオ、60分以内）にローカルで変換してから次を実行します。
+
+```bash
+python scripts/audio_auto.py SOURCE.wav PREVIEW.wav --model-dir LOCAL_MODEL_DIRECTORY --lang ja --review-times REVIEW_TIMES.json
+```
+
+言語は `ja`、`ko`、`en` から選択します。Linux は既定で新しいソケットを拒否しますが、Windows / macOS では OS 側のネットワーク遮断が別途必要です。検出できない場合や重要な数字列が不完全な場合は出力を保留します。日本語の合成転写候補のテストと実音声認識の結果は区別しています。姓だけを残す場合は時刻を人が確認する別手順が必要です。 [試験結果](../evaluation/audio-automatic-smoke.md)

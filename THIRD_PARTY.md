@@ -7,3 +7,5 @@ This repository ships independently written guidance and a narrowly scoped synth
 - MaskingTape: https://github.com/ChoHyeonChan/maskingtape (Apache-2.0), local Korean context detection reference. Its public web demo is not used.
 
 The evaluation ZIP identifies the public blank forms, OCR source and evaluation limits separately. All included sample records are synthetic.
+
+Optional offline meeting-audio preview uses faster-whisper: https://github.com/SYSTRAN/faster-whisper and the separately downloaded SYSTRAN CTranslate2 checkpoints. This repository does not vendor the library or distribute its weights. The English test audio came from FFmpeg/libflite and Korean/Japanese diagnostic examples from eSpeak NG; test speech was invented, not customer data.

@@ -62,8 +62,8 @@ def merged(ranges):
         if out and a<=out[-1][1]:out[-1][1]=max(out[-1][1],b)
         else:out.append([a,b])
     return out
-def apply_wav(src,dest,plan):
-    if plan.get('reviewed_synthetic_demo') is not True or not plan.get('ranges'):
+def apply_wav(src,dest,plan,*,require_review=True):
+    if (require_review and plan.get('reviewed_synthetic_demo') is not True) or not plan.get('ranges'):
         raise ValueError('an explicit reviewed synthetic demo plan is required')
     if Path(src).resolve()==Path(dest).resolve() or Path(dest).exists():
         raise ValueError('must write a new file')

@@ -22,4 +22,13 @@
 Check final bytes, filenames, attachments, images, notes, metadata, hidden layers and logs. A cloud model cannot prove what the app transmitted. Real use requires a separately implemented local data processor, independent restore identity, verified egress and your organization's approval. See [security](../SECURITY.md).
 
 ## Experimental meeting audio
-See the [audio instructions and examples](meeting-audio.ko.md). The separate redact-meeting-audio skill groups spoken digit/letter fragments for review and can replace a human-approved WAV interval with a beep across both channels. It retains a surname only if the boundary was verified. Local ASR and automatic name boundaries are not bundled. Do not upload recordings or timestamps containing real secrets.
+See the [audio instructions and examples](meeting-audio.ko.md). The separate redact-meeting-audio skill groups spoken digit/letter fragments for review and can replace a human-approved WAV interval with a beep across both channels. It retains a surname only if the boundary was verified. The optional local-ASR CLI can prepare a review-only WAV; the model weights and automatic surname boundary alignment are not bundled. Do not upload recordings or timestamps containing real secrets.
+
+### Optional offline transcription and automatic WAV preview
+Install `faster-whisper==1.2.1` in a separate Python environment. Download model.bin, config.json, tokenizer.json and vocabulary.txt from the same version of a [local CTranslate2 Whisper model](https://huggingface.co/Systran/faster-whisper-tiny) without using real audio. Locally prepare a mono/stereo 16 kHz, 16-bit PCM WAV (maximum 60 minutes). Then run:
+
+```bash
+python scripts/audio_auto.py SOURCE.wav PREVIEW.wav --model-dir LOCAL_MODEL_DIRECTORY --lang en --review-times REVIEW_TIMES.json
+```
+
+Use `ko`, `en` or `ja` to choose transcription language. A plain-text local name dictionary is optional via `--known-names-file`; do not share that file. Linux refuses new sockets before inference by default (requires libseccomp); Windows/macOS need separate OS network isolation. Results require a full listening review. No candidate or an incomplete high-risk numeric sequence blocks the export. Full names are replaced automatically; retaining a surname requires a separate, hand-verified timing plan. See [review steps and limitations](meeting-audio.ko.md) and [smoke test results](../evaluation/audio-automatic-smoke.md).

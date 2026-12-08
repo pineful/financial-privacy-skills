@@ -57,4 +57,4 @@ python scripts/demo.py restore --job <mask-단계에서-받은-job> --confirm-sy
 새 언어는 지역별 식별자·글쓰기 관행을 정하고 합성 정답 자료에서 미탐·오탐·송신 범위를 검증한 뒤 지원으로 표시하십시오. [See the security guide](SECURITY.md) · [MIT license](LICENSE).
 
 ## 회의 녹취의 민감 발화 가리기
-[한국어 오디오 설치·예제 안내](docs/meeting-audio.ko.md). 별도의 `redact-meeting-audio` 스킬이 승인된 시각의 소리를 모든 채널에서 비프로 교체하는 로컬 시제품과 함께 제공됩니다. 여러 발화의 숫자·철자 조각을 검토 후보로 묶고, 성씨 보존은 검증된 경계가 있을 때만 합니다. 실제 회의 자동 전사·신원 인식은 포함하지 않습니다.
+[한국어 오디오 설치·예제 안내](docs/meeting-audio.ko.md). 별도의 `redact-meeting-audio` 스킬이 승인된 시각의 소리를 모든 채널에서 비프로 교체하는 로컬 시제품과 함께 제공됩니다. 여러 발화의 숫자·철자 조각을 검토 후보로 묶고, 성씨 보존은 검증된 경계가 있을 때만 합니다. 별도 설치한 로컬 Whisper로 자동 후보를 찾는 검토용 경로도 있습니다. 신원 인식과 실제 회의 정확도는 검증하지 않았습니다.
