@@ -1,0 +1,22 @@
+# Financial Privacy Skills
+
+[한국어](../README.md) · [日本語](README.ja.md)
+
+> **Human review is mandatory before any external transfer.** Automatic masking is best-effort. Sensitive data may remain in text, images, attachments, hidden fields, metadata or logs and may still be sent. A passing test does not prove safety, compliance or authorization. To the extent permitted by applicable law, the providers are not responsible for results or damages arising from use or omissions. This software is provided **as is, without warranty**. Use synthetic data only with this preview.
+
+## Install and test
+
+1. Clone or download and extract the repository. Keep the .codex and .agents directories. Use a separate test project, not a production workspace.
+2. Install Python 3.10 or later. The example uses the standard library; no API key is needed. On Windows use py -3 if python is unavailable.
+3. From the repository root run: python -m unittest discover -s tests -v
+4. To use both custom agents, open the project in Codex and review the project configuration before trusting it. See [Codex custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Skills](https://learn.chatgpt.com/docs/build-skills).
+
+## Use
+
+- Prepare a minimal sample: python scripts/demo.py mask --lang en --mode minimal
+- Prepare a reversible synthetic sample: python scripts/demo.py mask --lang en --mode token
+- Review the exact payload before sharing. This demo sends nothing and returns REVIEW_REQUIRED. The masking agent may explain or inspect a safe receipt, never upload or read a raw file.
+- Restore explicitly in your own terminal: python scripts/demo.py restore --job JOB_ID --confirm-synthetic-only (replace JOB_ID). The result is a local file, not chat output. The restoration agent checks the handoff only and is never invoked by masking.
+- Test ko, en and ja by changing --lang. The separate evidence archive covers a bounded Korean finance workflow and Korean/English OCR. It is not a claim of arbitrary multilingual detection, Japanese OCR, secure vaults, or native document sanitization.
+
+Check final bytes, filenames, attachments, images, notes, metadata, hidden layers and logs. A cloud model cannot prove what the app transmitted. Real use requires a separately implemented local data processor, independent restore identity, verified egress and your organization's approval. See [security](../SECURITY.md).
