@@ -2,24 +2,64 @@
 
 [한국어](../README.md) · [日本語](README.ja.md)
 
-> **Human review is mandatory before any external transfer.** Automatic masking is best-effort. Sensitive data may remain in text, images, attachments, hidden fields, metadata or logs and may still be sent. A passing test does not prove safety, compliance or authorization. To the extent permitted by applicable law, the providers are not responsible for results or damages arising from use or omissions. This software is provided **as is, without warranty**. Use synthetic data only with this preview.
+> **Manually review the exact file before any external transfer.** Masking is best-effort. Sensitive information can remain in visible content, filenames, attachments, images, hidden data, or logs. Neither a passing test nor finding zero candidates proves safety, compliance, or authorization. To the extent permitted by law, the software is provided as is, without warranty, and the providers are not responsible for use, omissions, or resulting damages. Never put real customer information into the synthetic demos.
 
-## Install and test
+## Reversible masking on your own computer
 
-1. Clone or download and extract the repository. Keep the .codex and .agents directories. Use a separate test project, not a production workspace.
-2. Install Python 3.10 or later. The example uses the standard library; no API key is needed. On Windows use py -3 if python is unavailable.
-3. From the repository root run: python -m unittest discover -s tests -v
-4. To use both custom agents, open the project in Codex and review the project configuration before trusting it. See [Codex custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Skills](https://learn.chatgpt.com/docs/build-skills).
+The local CLI writes two separate artifacts: a **masked copy for review** and an **encrypted recovery file** (`mapping.age`). It does not call an AI API or upload files. Keep the original, private key, encrypted recovery file, and restored output out of cloud chat, logs, synchronization folders, and workspaces accessible to a hosted agent. If authorized after manual review, send only the masked copy. The CLI assumes a trusted, uncompromised PC and OS; it does not detect malware, protect against memory disclosure, verify sync settings, or enforce OS-level network blocking by default.
 
-## Use
+### Install and try with synthetic files
 
-- Prepare a minimal sample: python scripts/demo.py mask --lang en --mode minimal
-- Prepare a reversible synthetic sample: python scripts/demo.py mask --lang en --mode token
-- Review the exact payload before sharing. This demo sends nothing and returns REVIEW_REQUIRED. The masking agent may explain or inspect a safe receipt, never upload or read a raw file.
-- Restore explicitly in your own terminal: python scripts/demo.py restore --job JOB_ID --confirm-synthetic-only (replace JOB_ID). The result is a local file, not chat output. The restoration agent checks the handoff only and is never invoked by masking.
-- Test ko, en and ja by changing --lang. The separate evidence archive covers a bounded Korean finance workflow and Korean/English OCR. It is not a claim of arbitrary multilingual detection, unrestricted Japanese OCR, secure vaults, or native document sanitization.
+Clone or extract this repository, keeping `.codex/` and `.agents/`. Use CPython 3.12 for the tested configuration and install [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0) from a trusted source, placing `age` and `age-keygen` (on Windows, the `.exe` binaries) on PATH. Install the pinned Excel dependency before any file processing. Verify installation with `age --version`. Start with synthetic files, not business data.
 
-Check final bytes, filenames, attachments, images, notes, metadata, hidden layers and logs. A cloud model cannot prove what the app transmitted. Real use requires a separately implemented local data processor, independent restore identity, verified egress and your organization's approval. See [security](../SECURITY.md).
+**Windows (PowerShell, native CPython x64, local NTFS):** neither WSL2 nor Excel is required by the CLI. Use absolute paths on a local, non-synced drive. In these examples `C:\LocalWork` already exists, and `review-001` and `restored.xlsx` do not.
+
+```powershell
+py -3.12 -m pip install -r requirements-reversible.txt
+$env:PRIVACY_NATIVE_REQUIRE_AGE = '1'
+py -3.12 -m unittest discover -s tests -p 'test_windows_local_security.py' -v
+py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
+
+py -3.12 scripts/reversible_file.py setup-local-keys
+py -3.12 scripts/reversible_file.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
+py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+```
+
+**Linux (shell):** run from the repository root. OS-level socket isolation is optional via `--strict-linux-isolation` before the subcommand and requires libseccomp.
+
+```bash
+python3.12 -m pip install -r requirements-reversible.txt
+PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
+
+python3.12 scripts/reversible_file.py setup-local-keys
+python3.12 scripts/reversible_file.py mask sample.xlsx --output-dir ./review-001
+python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
+```
+
+### How keys and recovery work
+
+- Generate the pair once on the authorized recovery account. `recipient.agepub` is the public key: it encrypts the recovery file and can be placed on the masking account after verifying its origin. `identity.agekey` is the private key: keep it only in the authorized recovery environment. Never share it with the recovery file. Losing it makes existing recovery files unrecoverable; if needed, back it up separately under restricted access.
+- The default key directory is `%LOCALAPPDATA%\financial-privacy` on Windows, or `$XDG_CONFIG_HOME/financial-privacy/` (otherwise `~/.config/financial-privacy/`) on Linux. Windows verifies user-only access on the recovery key. Running two agents or two commands under the same account does not separate OS permissions.
+- For Excel, **the recovery file contains an encrypted copy of the entire original workbook**, not just a handful of values. Treat it as confidential as the original. Restore requires the exact, unchanged masked artifact and its corresponding encrypted file plus the private key. An edited or re-saved copy, including AI-generated revisions, cannot be used for restoration. Outputs do not overwrite existing files. Encryption and hash checks do not establish who created the pair; restore only files from a trusted handoff.
+
+### Scope and verification
+
+- **Excel `.xlsx`:** simple tables and key–value layouts (source limit 5,000,000 bytes, additional structural limits apply). The masked output is a new values-only workbook based on visible cells; hidden sheets, rows and columns, comments, links and original document metadata are not copied. Visible formulas or any merged cells cause the CLI to decline processing. `.xls` and `.xlsm` are unsupported. Default `--layout auto` is for Excel; choose `columns` for a header row or `pairs` for two-column key–value layouts when you know the structure. Review unfamiliar headers and free text yourself.
+- **Other reversible input:** UTF-8 TXT and simple Markdown notes (not Markdown tables), CSV/TSV, JSON and JSONL. Other document, image and audio preview paths are separate and irreversible; do not substitute them silently for this CLI.
+- **Evidence:** synthetic Linux checks include byte-exact recovery, wrong-key or changed-file rejection, and network-attempt testing of the exercised default CLI. Release CI requires both Linux and native Windows CLI checks. See [GitHub Actions](https://github.com/pineful/financial-privacy-skills/actions) for the result on the exact revision. Neither CI nor successful CLI use verifies the Excel desktop UI or your corporate PC configuration. Do not use the CLI on real data until the applicable synthetic self-tests have passed on your own approved PC. See [Korean Windows details](windows-native.ko.md), [reversible format details](reversible-files.ko.md), and [security](../SECURITY.md).
+- **Language limits:** English and Japanese documentation, and fixed Korean/English/Japanese synthetic demos, do not certify arbitrary multilingual PII detection. The free-text detector focuses on Korean; fixed Japanese OCR has a separate narrow scope described below.
+
+## Separate synthetic demo and Codex handoff
+
+The standard-library demo uses Python 3.10 or later and requires no API key. Examples:
+
+```bash
+python scripts/demo.py mask --lang en --mode minimal
+python scripts/demo.py mask --lang en --mode token
+python scripts/demo.py restore --job JOB_ID --confirm-synthetic-only
+```
+
+Replace `JOB_ID` with the result returned by the demo. `minimal` is irreversible; `token` is only a synthetic example and is not the encrypted file workflow above. Try `ko`, `en`, or `ja` with `--lang`. In Codex, review the project configuration before using the masking agent or, for a separate explicit request, the restoration agent. The agents may inspect safe receipts; they must not upload or ingest originals or restore secrets into chat. A model's reply is not evidence of what the app transmitted. See [Codex custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Skills](https://learn.chatgpt.com/docs/build-skills).
 
 ## Experimental meeting audio
 See the [audio instructions and examples](meeting-audio.ko.md). The separate redact-meeting-audio skill groups spoken digit/letter fragments for review and can replace a human-approved WAV interval with a beep across both channels. It retains a surname only if the boundary was verified. The optional local-ASR CLI can prepare a review-only WAV; the model weights and automatic surname boundary alignment are not bundled. Do not upload recordings or timestamps containing real secrets.

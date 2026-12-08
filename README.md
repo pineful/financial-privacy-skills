@@ -4,6 +4,13 @@
 
 > **필수: 외부 전송 전에 사람이 최종 검사하십시오.** 이 프로젝트는 가능한 범위에서만 중요정보를 가립니다. 처리되지 않은 정보가 본문, 첨부, 이미지, 숨은 데이터 또는 로그에 남아 전송될 수 있습니다. 자동 통과나 민감정보 0건은 안전·법규 준수·전송 승인을 보장하지 않습니다. 제공자는 법이 허용하는 범위에서 결과, 이용 또는 미처리 정보로 인해 발생한 손해에 책임을 지지 않습니다. 소프트웨어는 보증 없이 있는 그대로 제공됩니다. 데모에는 실제 고객정보나 회사 자료를 넣지 마십시오.
 
+## 파일을 로컬에서 가리고 복원하려면
+
+- [Windows 설치와 합성 검증](docs/windows-native.ko.md): WSL2 없이 Windows x64의 네이티브 Python 3.12와 로컬 NTFS에서 실행합니다. [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0)을 설치하고, Excel 사용 시 저장소의 Python 의존성을 준비합니다. Linux에서도 같은 파일 명령을 사용합니다. 기본 동작에는 네트워크 강제 차단이나 클라우드 LLM 호출이 없습니다.
+- [키와 지원 파일 형식](docs/reversible-files.ko.md): 복원 PC에서 키 쌍을 한 번 만들고, 가리기는 공개키로 복원표를 암호화합니다. 개인키가 있는 로컬 환경에서만 복원합니다. 핵심 지원 형식은 UTF-8 TXT·기본 Markdown·CSV/TSV·JSON/JSONL과 단순 XLSX입니다.
+- 엑셀 사본은 보이는 값만 새 통합문서에 옮깁니다. 숨은 데이터·원본 속성·메모·링크는 복사하지 않습니다. 보이는 수식이나 병합 셀이 있으면 보류합니다. XLSX 복원표에는 **원본 전체의 암호화된 사본**도 들어가므로 원본급으로 보호해야 합니다. 가린 사본과 일치하는 복원표로 원본을 복원하며, AI가 편집한 사본에는 원값을 다시 채우지 않습니다.
+- 운영체제와 실행 환경이 무결한 사용자 PC가 전제입니다. 원본·복원표·키는 자동 동기화 폴더나 AI 작업 폴더에 두지 마세요. 검토한 가린 사본만 필요할 때 전송합니다. 문서 제공 언어와 탐지 지원 범위는 다릅니다. 일반 자유문 탐지는 주로 한국어 규칙이 적용됩니다.
+
 ## 무엇이 들어 있나요?
 
 - **가리기 에이전트** `financial_privacy_mask`: `mask-financial-pii`로 입력 형식, 로컬 OCR 필요 여부, 최소 출력, 전송 전 보류·확인 사항을 확인합니다. 결과를 자동 전송하지 않습니다.
@@ -16,7 +23,7 @@
 1. 이 저장소를 clone하거나 GitHub의 Code → Download ZIP으로 받은 뒤 **안에 든 숨김 폴더까지** 함께 풉니다. 전역 사용자 설정에 복사하지 말고 맨 처음에는 별도 테스트 폴더에서 시작합니다.
 2. 데모에는 **Python 3.10 이상**만 필요합니다. 추가 Python 패키지나 API 키가 필요하지 않습니다. 명령은 저장소 루트에서 실행합니다. Windows에서 `python`이 실행되지 않으면 `py -3`를 사용합니다.
 3. Codex에서 사용하려면 사용자의 환경에서 프로젝트를 열고 프로젝트 설정과 `.codex/agents/`, `.agents/skills/`를 검토합니다. 프로젝트 신뢰 정책에 맞게 실행합니다. [커스텀 서브에이전트](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [스킬 안내](https://learn.chatgpt.com/docs/build-skills).
-4. 설정과 데모 검수: `python -m unittest discover -s tests -v`. 이 ZIP이나 Codex 설정을 설치해도 **실제 데이터용 보안 처리기나 파일 접근 차단은 설치되지 않습니다.**
+4. 개발자용 전체 검수(별도 의존성 필요): `python -m unittest discover -s tests -v`. Codex 설정을 설치해도 **파일 접근 차단이나 별도 실행 권한이 자동 설정되지 않습니다.**
 
 ## 첫 실행: 두 역할을 분리해 사용
 
@@ -69,4 +76,12 @@ python scripts/demo.py restore --job <mask-단계에서-받은-job> --confirm-sy
 
 ## PR 검증
 
-모든 PR의 열기·갱신·재열기·리뷰 준비 시 GitHub Actions의 `privacy-synthetic-gate`가 실행됩니다. 단위 테스트, 1,000건의 합성 모의 전송, 실제 수신 바이트 대조, 로컬 음성 인식·규칙 연결, 135M 로컬 모델 비교를 포함합니다. 모델 답변은 전송 증거로 사용하지 않습니다. 자세한 범위와 로컬 실행 방법은 [PR 검증 안내](evaluation/ci/README.md)를 참고하세요.
+모든 PR의 열기·갱신·재열기·리뷰 준비 시 GitHub Actions의 `privacy-synthetic-gate`가 실행됩니다. 단위 테스트, 1,000건의 합성 모의 전송, 실제 수신 바이트 대조, 로컬 음성 인식·규칙 연결, 135M 로컬 모델 비교를 포함합니다. 새 경로는 네이티브 Windows·Linux 두 검증이 모두 통과해야 필수 검사에 성공합니다. 모델 답변은 전송 증거로 사용하지 않습니다. 자세한 범위와 로컬 실행 방법은 [PR 검증 안내](evaluation/ci/README.md)를 참고하세요.
+
+### 기본 가역 파일 마스킹 (새 경로)
+
+지원되는 UTF-8 문서와 단순 Excel(.xlsx)의 기본 파일 경로는 `scripts/reversible_file.py mask`입니다. 가린 사본과 파일별 암호화 변환표를 함께 만들며, 별도로 요청한 복원은 승인된 로컬 장치에서만 실행합니다. [설치, 자동 키 보관 및 기존 비가역 기능과의 차이](docs/reversible-files.ko.md).
+
+Windows는 [WSL2 없는 네이티브 Windows 실행과 검증 범위](docs/windows-native.ko.md)를 참고하세요. 기존 [WSL2 실행](docs/windows-local.ko.md)은 별도 선택이며 클라우드 실행으로 자동 전환하지 않습니다. [공개키·개인키 역할, 보호 조치와 사용자 주의사항](docs/reversible-files.ko.md)을 먼저 확인하세요.
+
+[원본·키·변환표 클라우드 무전송 지시와 로컬 실행 확인](docs/local-only-preflight.ko.md)을 먼저 확인하세요.

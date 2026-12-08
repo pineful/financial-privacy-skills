@@ -1,0 +1,161 @@
+"""Run the real local CLI with disposable synthetic data only, including on Windows."""
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from openpyxl import Workbook, load_workbook
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / 'scripts' / 'reversible_file.py'
+sys.path.insert(0, str(SCRIPT.parent))
+import reversible_file
+
+WIN = sys.platform == 'win32'
+VALID_MARKERS = ['하늘', '공일공 일이삼사 오육칠팔', '1992.07.23',
+                 '김 과장', 'XLSX_HIDDEN_QZ', 'XLSX_NOTE_QZ', 'XLSX_TAB_QZ', 'XLSX_META_QZ',
+                 'XLSX_CUSTOM_ID_QZ', 'XLSX_UNKNOWN_PAIR_QZ']
+
+
+class NativeEngine(unittest.TestCase):
+    def test_default_does_not_require_linux_guard(self):
+        with patch.object(sys, 'argv', ['tool', 'setup-local-keys']), \
+             patch.object(reversible_file, 'setup', return_value={'state':'LOCAL_KEYS_READY'}), \
+             patch.object(reversible_file.os, 'umask'), \
+             patch.object(reversible_file, 'require_no_egress', side_effect=AssertionError), \
+             patch.object(reversible_file, 'print', create=True):
+            self.assertEqual(reversible_file.main(), 0)
+
+
+class NativeCLI(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which('age') or not shutil.which('age-keygen'):
+            if os.environ.get('PRIVACY_NATIVE_REQUIRE_AGE') == '1':
+                self.fail('age executables required by the native gate')
+            self.skipTest('needs age 1.4.0')
+        self.assertEqual(subprocess.check_output(['age','--version'],text=True).strip(), 'v1.4.0')
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.p=Path(temp.name).resolve()
+        self.assertFalse(WIN and 'WSL_DISTRO_NAME' in os.environ, 'Windows gate must be native')
+        self.cfg=self.p/'local-app'
+        self.call('setup-local-keys')
+        self.mask_cfg=self.p/'public-only'
+        target=self.mask_cfg/'financial-privacy'
+        target.mkdir(parents=True,mode=0o700)
+        shutil.copyfile(self.cfg/'financial-privacy'/'recipient.agepub',target/'recipient.agepub')
+
+    def call(self,*args,ok=True,cfg=None):
+        env={**os.environ, ('LOCALAPPDATA' if WIN else 'XDG_CONFIG_HOME'):str(cfg or self.cfg)}
+        runner = ('import runpy,sys; '
+                  'sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; '
+                  'exec("def reject_network(event,args):\\n'
+                  ' if event.startswith(\\"socket.\\"): raise RuntimeError(\\"UNEXPECTED_NETWORK\\")"); '
+                  'sys.addaudithook(reject_network); runpy.run_path(sys.argv[0], run_name="__main__")')
+        p=subprocess.run([sys.executable,'-c',runner,str(SCRIPT.parent),str(SCRIPT),*map(str,args)],
+                         env=env,capture_output=True,timeout=30)
+        log=p.stdout+p.stderr
+        for needle in [*VALID_MARKERS,'AGE-SECRET-KEY-PQ-',str(self.p)]:
+            self.assertNotIn(needle.encode(),log)
+        self.assertEqual(p.returncode,0 if ok else 2,(p.returncode,p.stdout,p.stderr))
+        if ok:
+            result=json.loads(p.stdout)
+            self.assertEqual(result['network_guard'],'not_forced_local_tools_only')
+            return result
+        self.assertFalse(p.stdout)
+
+    def make_workbook(self, name='합성 문서.xlsx', formula=False, merge=False):
+        from openpyxl.comments import Comment
+        w=Workbook()
+        s=w.active; s.title='XLSX_TAB_QZ'
+        s.append(['고객명','계좌번호','비고','상태','보조','검토'])
+        s.append(['하늘','XLSX_CUSTOM_ID_QZ','공일공 일이삼사 오육칠팔','검토 대기', '유지', '유지'])
+        s.append(['김 과장',470011223344,'1992.07.23','다음 영업일', '유지', '유지'])
+        s['F2'].comment=Comment('XLSX_NOTE_QZ','Reviewer')
+        s['F2'].hyperlink='https://example.invalid/XLSX_NOTE_QZ'
+        s['G1']='XLSX_HIDDEN_QZ';s.column_dimensions['G'].hidden=True
+        s['A4']='XLSX_HIDDEN_QZ';s.row_dimensions[4].hidden=True
+        z=w.create_sheet('hidden'); z.sheet_state='hidden'; z['A1']='XLSX_HIDDEN_QZ'
+        w.properties.creator='XLSX_META_QZ'
+        if formula:s['F3']='=1+1'
+        if merge:s.merge_cells('H1:I2')
+        p=self.p/name
+        w.save(p)
+        return p
+
+    def test_workbook_projection_and_exact_restore(self):
+        source=self.make_workbook()
+        job=self.p/'엑셀 마스킹'
+        step=self.call('mask',source,'--output-dir',job,cfg=self.mask_cfg)
+        self.assertEqual(step['state'],'REVIEW_REQUIRED')
+        masked=job/'masked.xlsx'; receipt=job/'mapping.age'
+        self.assertEqual(step['workbook_preview'],'VISIBLE_VALUES_ONLY')
+        self.assertTrue(receipt.read_bytes().startswith(b'age-encryption.org/v1\n'))
+        with ZipFile(masked) as z:
+            joined=b'\n'.join(z.read(n) for n in z.namelist())
+            for m in VALID_MARKERS:
+                self.assertNotIn(m.encode(),joined)
+                self.assertNotIn(m.encode(),receipt.read_bytes())
+        w=load_workbook(io.BytesIO(masked.read_bytes()))
+        self.assertEqual(w.sheetnames,['Sheet1'])
+        self.assertEqual(w.active['D2'].value,'검토 대기')
+        self.assertEqual(w.active['F2'].value,'유지')
+        self.assertFalse(w.active['F2'].hyperlink)
+        self.assertIsNone(w.active['F2'].comment)
+        w.close()
+        dst=self.p/'복원.xlsx'
+        self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore',cfg=self.mask_cfg,ok=False)
+        self.call('restore',masked,receipt,'--output',dst,ok=False)
+        wrong=self.p/'wrong'
+        self.call('setup-local-keys',cfg=wrong)
+        self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore',cfg=wrong,ok=False)
+        other=self.p/'변경.xlsx'
+        other.write_bytes(masked.read_bytes()+b'change')
+        self.call('restore',other,receipt,'--output',dst,'--confirm-local-restore',ok=False)
+        second=self.p/'다른 작업'
+        self.call('mask',source,'--output-dir',second,cfg=self.mask_cfg)
+        self.call('restore',masked,second/'mapping.age','--output',dst,'--confirm-local-restore',ok=False)
+        self.assertFalse(dst.exists())
+        self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore')
+        self.assertEqual(source.read_bytes(),dst.read_bytes())
+
+    def test_formula_merge_and_unsafe_formats_hold(self):
+        for i, kw in enumerate([{'formula':True},{'merge':True}]):
+            src=self.make_workbook(f'case{i}.xlsx',**kw)
+            out=self.p/f'hold{i}'
+            self.call('mask',src,'--output-dir',out,ok=False)
+            self.assertFalse(out.exists())
+        src=self.p/'unsupported.xlsm';src.write_bytes(self.make_workbook().read_bytes())
+        self.call('mask',src,'--output-dir',self.p/'unsupported',ok=False)
+
+    def test_korean_note_and_key_value_workbook(self):
+        source=self.p/'합성 메모.txt'
+        source.write_bytes('하늘이가 직접 왔다. 김 과장\r\n생년월일: 1992.07.23\r\n공일공 일이삼사 오육칠팔'.encode())
+        job=self.p/'한글 메모'
+        self.call('mask',source,'--output-dir',job)
+        for m in VALID_MARKERS[:4]:
+            self.assertNotIn(m.encode(),(job/'masked.txt').read_bytes())
+        dst=self.p/'돌아온 메모.txt'
+        self.call('restore',job/'masked.txt',job/'mapping.age','--output',dst,'--confirm-local-restore')
+        self.assertEqual(source.read_bytes(),dst.read_bytes())
+
+        src=self.p/'pairs.xlsx'
+        w=Workbook(); w.active.append(['등록일지','XLSX_UNKNOWN_PAIR_QZ']); w.save(src)
+        job2=self.p/'항목 값'
+        self.call('mask',src,'--output-dir',job2,'--layout','pairs')
+        with ZipFile(job2/'masked.xlsx') as z:
+            self.assertNotIn(b'XLSX_UNKNOWN_PAIR_QZ',z.read('xl/worksheets/sheet1.xml'))
+        dst2=self.p/'pairs-restored.xlsx'
+        self.call('restore',job2/'masked.xlsx',job2/'mapping.age','--output',dst2,'--confirm-local-restore')
+        self.assertEqual(src.read_bytes(),dst2.read_bytes())
+
+
+if __name__ == '__main__':
+    unittest.main()
