@@ -51,3 +51,5 @@ python scripts/local_job_broker.py stage-restore-result /local/result.xlsx --pai
 배포 전에 각 로컬 CLI에서 정확한 버전과 합성 테스트로 다음을 확인합니다. (1) 올바른 이름의 전용 작업자 한 개 생성 (2) 두 작업의 상태·권한·출력 분리 (3) 잘못된 작업표·다른 요청의 대조표·미지원 모드 거절 (4) 연결 미설치·원격 연결·승인 없음에서 파일을 읽지 않고 거절 (5) 가리기 후 복원이 자동 호출되지 않음. CLI에서 실제 위임을 관찰하기 전까지는 설정 검증만 완료된 것으로 표시합니다.
 
 공식 참고: [Claude Code 포크 스킬](https://code.claude.com/docs/en/skills#run-skills-in-a-subagent) · [Claude Code 커스텀 작업자](https://code.claude.com/docs/en/sub-agents) · [Gemini CLI 스킬](https://geminicli.com/docs/cli/skills/) · [Gemini CLI 서브에이전트](https://geminicli.com/docs/core/subagents/) · [Gemini CLI MCP 도구 이름](https://geminicli.com/docs/tools/mcp-server/#3-tool-naming-and-namespaces).
+
+일반 프롬프트만으로 로컬 스킬을 항상 우선 호출하는 동작은 아직 검증하지 않았습니다. 주소 예외가 필요하면 [지원되는 TXT 범위](practical-release-gate.ko.md#주소-예외-로컬-txt-검토본-전용)에서 로컬 터미널의 `stage-mask --address-policy`로 명시합니다. 모델에는 작업 ID 외 입력을 주지 않으며, 이 예외는 외부 전송 허용을 뜻하지 않습니다.

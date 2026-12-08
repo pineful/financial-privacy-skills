@@ -94,6 +94,30 @@ class LocalJobBroker(unittest.TestCase):
                          '검토된 결과\n계좌번호: SYNTHETIC-PRIVATE-0\n')
         self.assertEqual(self.state(self.rpc([call])[1]),'BLOCKED')
 
+    def test_address_policy_is_staged_locally_and_roundtrips(self):
+        src=self.p/'local-note.txt'
+        src.write_text('배송지: 가상시 모형구 예시동 모형로 12 101동 202호\n'
+                       '계좌번호: SYNTHETIC-PRIVATE-ADDR\n',encoding='utf-8')
+        jobs=[]
+        for mode in ('dong','mask'):
+            staged=self.call('stage-mask',str(src),'--address-policy',mode)
+            self.assertEqual(staged.returncode,0,staged.stderr)
+            jobs.append(json.loads(staged.stdout)['job_id'])
+        r=self.rpc([self.mask(job) for job in jobs])
+        self.assertEqual([self.state(x) for x in r.values()],['REVIEW_REQUIRED']*2)
+        local=self.priv/jobs[0]/'result'
+        partial=(local/'masked.txt').read_text(encoding='utf-8')
+        self.assertIn('가상시 모형구 예시동',partial)
+        self.assertNotIn('모형로 12',partial)
+        self.assertNotIn('202호',partial)
+        self.assertNotIn('예시동',(self.priv/jobs[1]/'result'/'masked.txt').read_text(encoding='utf-8'))
+        output=self.p/'copy.txt'
+        q=subprocess.run([sys.executable,str(SCRIPTS/'reversible_file.py'),'restore',
+                          str(local/'masked.txt'),str(local/'mapping.age'),'--output',str(output),
+                          '--confirm-local-restore'],capture_output=True,env=self.env,timeout=20)
+        self.assertEqual(q.returncode,0,q.stderr)
+        self.assertEqual(output.read_bytes(),src.read_bytes())
+
     def test_api_cannot_supply_paths_or_change_job_operation(self):
         job=self.stage(0)
         r=self.rpc([('tools/call',{'name':'mask_job','arguments':{'job_id':job,'source':'ignored'}}),

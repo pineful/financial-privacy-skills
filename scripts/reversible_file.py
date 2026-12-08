@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 from ko_text_review import local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
-from structured_review import field
+from structured_review import field, normalize
 
 MAX_SOURCE = 500_000
 MAX_ARTIFACT = 12_000_000
@@ -136,20 +136,59 @@ def setup():
         raise
     return {'state':'LOCAL_KEYS_READY'}
 
-def offsets_plain(s, extra):
-    out = [(a,b,False) for a,b,_ in local_candidates(s)]
-    if extra:
-        out.extend((a,b,False) for a,b,_ in imported_candidates(s,extra))
-    # Explicit whole-field treatment for JSON-like labels in plain notes.
-    for line in re.finditer(r'(?m)^(?P<key>[^:\r\n：]{1,80})(?P<sep>[:：])[ \t]*(?P<value>[^\r\n]+)',s):
-        k,v=line['key'].strip(),line['value']
-        if (k=='STATUS' and v in {'PARTIAL','RECEIVED','PENDING'}) or (k=='NEXT' and v in {'1400','1500','1600'}):
+ADDRESS_POLICIES = ('mask','keep','dong')
+PHYSICAL_ADDRESS = {normalize(s) for s in (
+    '주소','자택주소','도로명주소','지번주소','고객주소','거주지','배송지','배송주소',
+    '사업장주소','우편주소','address','street address','mailing address')}
+NOTE_FIELD = re.compile(r'(?m)^(?P<key>[^:\r\n：]{1,80})(?P<sep>[:：])[ \t]*(?P<value>[^\r\n]+)')
+DONG_PREFIX = re.compile(
+    r'^(?:[가-힣]{2,15}(?:시|도|군|구)[ \t]+){1,4}'
+    r'[가-힣][가-힣0-9]{0,19}동(?=$|[ \t,])')
+
+
+def offsets_plain(s, extra, address_policy='mask'):
+    if address_policy not in ADDRESS_POLICIES:
+        raise ValueError('unsupported address policy')
+    fields = list(NOTE_FIELD.finditer(s))
+    if address_policy != 'mask':
+        # Do not apply an exception to unlabeled prose or multiline fields.
+        lines = [line for line in s.splitlines() if line.strip()]
+        labels = [normalize(line['key']) for line in fields]
+        if (not lines or len(lines) != len(fields) or not all(labels) or len(set(labels)) != len(labels)
+                or any(NOTE_FIELD.fullmatch(line) is None or line[:1].isspace() for line in lines)):
+            raise ValueError('address exceptions require a one-line-per-field note')
+    exceptions = []
+    whole = []
+    for line in fields:
+        key, value = line['key'].strip(),line['value']
+        a,b = line.span('value')
+        if normalize(key) in PHYSICAL_ADDRESS:
+            if address_policy == 'keep':
+                exceptions.append((a,b))
+                continue
+            if address_policy == 'dong':
+                prefix = DONG_PREFIX.match(value)
+                if prefix:
+                    cutoff = a+prefix.end()
+                    exceptions.append((a,cutoff))
+                    if cutoff < b:
+                        whole.append((cutoff,b,False))
+                    continue
+            whole.append((a,b,False))
+        elif (key=='STATUS' and value in {'PARTIAL','RECEIVED','PENDING'}) or (
+                key=='NEXT' and value in {'1400','1500','1600'}):
             continue
-        if field(k)!='UNKNOWN':
-            out.append((*line.span('value'),False))
+        elif field(key)!='UNKNOWN':
+            whole.append((a,b,False))
         else:
-            out.append((*line.span(),False))
-    return out
+            whole.append((*line.span(),False))
+    # Only suppress the ADDRESS rule inside the requested address field.
+    # Phone, email, and independently reviewed local spans still win.
+    whole.extend((a,b,False) for a,b,kind in local_candidates(s)
+                 if kind != 'ADDRESS_CANDIDATE' or not any(lo<=a and b<=hi for lo,hi in exceptions))
+    if extra:
+        whole.extend((a,b,False) for a,b,_ in imported_candidates(s,extra))
+    return whole
 
 def offsets_json(s, jsonl):
     decoder=json.JSONDecoder(parse_constant=lambda _:(_ for _ in ()).throw(ValueError('invalid JSON literal')))
@@ -254,7 +293,9 @@ def merged_hits(hits):
         else:cooked.append((a,b,quote))
     return cooked
 
-def make_mask(raw,suffix,layout,extra=None):
+def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask'):
+    if address_policy != 'mask' and suffix != '.txt':
+        raise ValueError('address exceptions are TXT-only')
     text=raw.decode('utf-8')
     if '\0' in text or not text.strip():raise ValueError('not UTF-8 text')
     bom=int(text.startswith('\ufeff'));s=text[bom:]
@@ -268,7 +309,7 @@ def make_mask(raw,suffix,layout,extra=None):
         if suffix in ('.md','.markdown') and re.search(r'(?m)^(?:\s*\||[ :|-]*---[ :|-]*\|)',s):
             raise ValueError('Markdown table is not a reversible plain note')
         if bom and extra:raise ValueError('external spans require UTF-8 without BOM')
-        hits=offsets_plain(s,extra)
+        hits=offsets_plain(s,extra,address_policy)
     else:raise ValueError('unsupported default reversible format')
     hits=merged_hits([(a+bom,b+bom,q) for a,b,q in hits])
     if not hits or len(hits)>MAX_SLOTS:
@@ -326,9 +367,10 @@ def make_xlsx_mask(raw, layout):
                     'slots': slots, 'original_workbook': base64.b64encode(raw).decode('ascii')}
 
 
-def mask(path,directory,layout,context):
+def mask(path,directory,layout,context,address_policy='mask'):
     ext=path.suffix.lower()
     if ext not in SUFFIXES | {'.xlsx'}:raise ValueError('unsupported reversible format')
+    if address_policy != 'mask' and ext != '.txt':raise ValueError('address exceptions are TXT-only')
     if WINDOWS:
         from windows_local_security import require_local, restrict_private
         directory = require_local(directory)
@@ -340,7 +382,7 @@ def mask(path,directory,layout,context):
     else:
         raw=read_regular(path,MAX_SOURCE)
         extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
-        masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra)
+        masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,address_policy=address_policy)
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
@@ -501,6 +543,7 @@ def main():
     m=modes.add_parser('mask');m.add_argument('source',type=Path);m.add_argument('--output-dir',type=Path,required=True)
     m.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
     m.add_argument('--local-context-spans',type=Path)
+    m.add_argument('--address-policy',choices=ADDRESS_POLICIES,default='mask')
     c=modes.add_parser('check-pair');c.add_argument('masked',type=Path);c.add_argument('mapping',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
@@ -522,7 +565,7 @@ def main():
     try:
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
-        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans)
+        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy)
         elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
         elif a.cmd=='prepare-result-xlsx':

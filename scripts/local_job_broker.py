@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-from reversible_file import config, read_regular, write_new, WINDOWS
+from reversible_file import config, read_regular, write_new, WINDOWS, ADDRESS_POLICIES
 
 JOB = re.compile(r'[0-9a-f]{32}\Z')
 MAX_MSG = 64 * 1024
@@ -80,8 +80,11 @@ def run_job(root, name, arguments):
         op=TOOLS[name]
         if record['kind'] != op:
             raise ValueError('wrong operation')
-        if op=='mask' and set(record)=={'kind','source','layout'} and record['layout'] in ('auto','pairs','columns'):
+        if (op=='mask' and set(record) in ({'kind','source','layout'},
+                {'kind','source','layout','address_policy'}) and record['layout'] in ('auto','pairs','columns')
+                and record.get('address_policy','mask') in ADDRESS_POLICIES):
             args=[op,local_path(record['source']),'--output-dir',str(d/'result'),'--layout',record['layout']]
+            args+=['--address-policy', record.get('address_policy','mask')]
             expected='REVIEW_REQUIRED'
         elif op=='restore-result' and set(record)=={'kind','result','pairs','digest'} and re.fullmatch(r'[0-9a-f]{64}',record['digest']):
             path=local_path(record['result'])
@@ -174,6 +177,7 @@ def main():
     mask=modes.add_parser('stage-mask')
     mask.add_argument('source')
     mask.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
+    mask.add_argument('--address-policy',choices=ADDRESS_POLICIES,default='mask')
     restore=modes.add_parser('stage-restore-result')
     restore.add_argument('result')
     restore.add_argument('--pair',nargs=2,action='append',required=True)
@@ -187,7 +191,7 @@ def main():
         if args.mode=='serve':
             serve(root)
         elif args.mode=='stage-mask':
-            print(json.dumps(stage(root,'mask',{'source':local_path(args.source),'layout':args.layout})))
+            print(json.dumps(stage(root,'mask',{'source':local_path(args.source),'layout':args.layout,'address_policy':args.address_policy})))
         else:
             if (not args.confirm_local_restore or not re.fullmatch(r'[0-9a-f]{64}',args.approval_digest)
                     or not 1<=len(args.pair)<=16):

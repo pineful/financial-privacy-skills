@@ -2,6 +2,8 @@
 
 ## 실문서 시험을 반영한 외부 처리 경로
 
+[피드백별 릴리스 테스트 체크리스트](evaluation/ci/release-checklist.ko.md)에서 합격 기준과 검증 범위를 확인하세요. 주소 예외는 [로컬 TXT 검토본](docs/practical-release-gate.ko.md#주소-예외-로컬-txt-검토본-전용)에만 적용됩니다.
+
 열 결합·정렬·텍스트 추출은 로컬에서 처리합니다. 외부 처리용 후보는 고정 서식의 두 허용값 또는 셀 내용이 없는 행 ID만 만들며 자동 전송하지 않습니다. 일반 가리기 결과는 로컬 검토본이며 안전한 전송을 보장하지 않습니다. 가공 결과의 발급 토큰이나 필수 행이 하나라도 누락되면 복원하지 않습니다. [실행 방법과 검증 범위](docs/practical-release-gate.ko.md).
 
 한국어 | [English](docs/README.en.md) | [日本語](docs/README.ja.md)

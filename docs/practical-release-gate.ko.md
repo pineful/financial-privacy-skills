@@ -40,3 +40,14 @@ python scripts/reversible_file.py check-pair /private/work/masked.xlsx /private/
 - `evaluation/ci/practical_gate.py`는 시험용으로 직접 만든 1,000건을 검사합니다. 고정 서식 600건, 손상·모호한 서식 300건, 행 ID 응답 100건입니다. 로컬 모의 수신기는 실제 생성된 페이로드 바이트와 길이·해시를 검사합니다. 시간 제한 시험은 수신기가 타임아웃을 내면 이후 작업이 시작되지 않고 각 사례에 서로 다른 종결 기록이 남는지 확인합니다.
 - 새 안전 경로에는 외부 전송 큐가 없습니다. 예전 사용자 시험 스크립트와 다른 코드이며 그 스크립트의 실제 전송 기록을 수정하거나 복구하지 않습니다. AI의 “보낸 내용을 보여줘” 응답은 실제 요청 바이트나 벤더의 보존 여부를 증명하지 못합니다.
 - 리눅스와 Windows CI가 해당 커밋에서 성공하기 전에는 출시하지 않습니다. 벤더 앱의 실제 작업자 호출·전송은 별도 합성 종단간 시험 항목입니다.
+
+## 주소 예외: 로컬 TXT 검토본 전용
+
+기본값은 `--address-policy mask`입니다. 한 줄마다 `필드명: 값`을 넣은 UTF-8 TXT 메모에는 `--address-policy keep`(물리적 주소 유지) 또는 `--address-policy dong`(명시된 시·구 등과 동까지만 유지)를 로컬에서 명시할 수 있습니다. 동을 확인할 수 없거나 도로명만 있으면 이를 추정하지 않고 해당 주소 필드를 전부 가립니다. 숫자로 시작하는 건물 동은 지역 동이 아닙니다. 여러 줄 필드, 중복 라벨, 다른 파일 형식은 예외 없이 보류합니다. 별도의 전화번호·이메일·독립 탐지 결과는 계속 가립니다.
+
+```sh
+python scripts/reversible_file.py mask /private/notes.txt --output-dir /private/masked-dong --address-policy dong
+python scripts/local_job_broker.py stage-mask /private/notes.txt --address-policy dong
+```
+
+두 번째 명령은 로컬 터미널에서만 실행합니다. 모델 중계에는 발급된 작업 ID만 넘기며, 모델이 대상 파일이나 주소 정책을 바꿀 수 없습니다. 예외 여부와 무관하게 가린 사본은 로컬 검토용입니다. 외부용 고정 JSON이나 행 ID에는 주소 필드를 넣지 않습니다. 보존되는 주소 수준은 행정구역 원장 대조가 아닌 명시적인 텍스트 형식 판단이며, 자유 프롬프트가 알아서 올바른 옵션으로 연결되는지는 벤더별 미검증입니다.

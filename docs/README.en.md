@@ -87,3 +87,6 @@ Use `ko`, `en` or `ja` to choose transcription language. A plain-text local name
 ## Japanese OCR preview
 
 [Local Japanese OCR instructions](japanese-ocr.ko.md) (Korean). Printed horizontal and vertical PNG and single-page PDF are supported in a synthetic fixed-form preview. Output is limited to two allowlisted operational facts. This is not arbitrary Japanese PII detection or redaction; never pass raw OCR output to a cloud model.
+
+### Optional local address policy
+For one-field-per-line UTF-8 TXT notes only, choose `--address-policy mask` (default), `keep` (keep physical address), or `dong` (keep an explicitly written Korean locality prefix through dong, otherwise mask the whole address). This changes only the local review copy and does not expand the outbound schema. Automatic prompt routing in vendor apps has not been verified. [Details and checklist](practical-release-gate.ko.md).
