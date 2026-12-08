@@ -9,3 +9,5 @@ This repository ships independently written guidance and a narrowly scoped synth
 The evaluation ZIP identifies the public blank forms, OCR source and evaluation limits separately. All included sample records are synthetic.
 
 Optional offline meeting-audio preview uses faster-whisper: https://github.com/SYSTRAN/faster-whisper and the separately downloaded SYSTRAN CTranslate2 checkpoints. This repository does not vendor the library or distribute its weights. The English test audio came from FFmpeg/libflite and Korean/Japanese diagnostic examples from eSpeak NG; test speech was invented, not customer data.
+
+HWP 5.x input preview optionally calls syhwp v0.0.8 ([MIT](https://github.com/sysphere/syhwp/blob/main/LICENSE)) with olefile 0.47 in an isolated local process. For HWPX the preview directly parses the documented ZIP/OWPML structure using the Python standard library. The synthetic HWP fixture generator uses hwplib 1.1.11 separately; none of these upstream sources or binaries is bundled.
