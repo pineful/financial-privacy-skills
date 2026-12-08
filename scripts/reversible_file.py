@@ -1,0 +1,455 @@
+"""Offline, reversible masking with one encrypted mapping per output file.
+
+Never send an original, mapping, identity, or restored file to a model.
+"""
+import base64
+import csv
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+from ko_text_review import local_candidates, imported_candidates
+from local_no_egress import SafeArguments, require_no_egress
+from structured_review import field
+
+MAX_SOURCE = 500_000
+MAX_ARTIFACT = 12_000_000
+MAX_SLOTS = 10000
+SUFFIXES = {'.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl'}
+RECEIPT = 'financial-privacy-map-v1'
+XLSX_RECEIPT = 'financial-privacy-xlsx-v1'
+MAX_WORKBOOK = 5_000_000
+WINDOWS = sys.platform == 'win32'
+RECIPIENT = re.compile(r'age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1800,2400}\Z')
+TOKEN = re.compile(r'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END\Z')
+HEX = re.compile(r'[0-9a-f]{64}\Z')
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+def config():
+    if WINDOWS:
+        from windows_local_security import config_root
+        return config_root()
+    root = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
+    if not root.is_absolute():
+        raise ValueError('absolute config directory required')
+    return root/'financial-privacy'
+
+def read_regular(p, limit, private=False):
+    if WINDOWS:
+        from windows_local_security import require_local, check_private
+        p = require_local(p)
+        if private:
+            check_private(p.parent)
+            check_private(p)
+    fd = os.open(p, os.O_RDONLY | getattr(os, 'O_BINARY', 0)
+                 | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    with os.fdopen(fd, 'rb') as inp:
+        st = os.fstat(inp.fileno())
+        if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= limit:
+            raise ValueError('file bounds')
+        if private and not WINDOWS and (st.st_uid != os.getuid() or st.st_mode & 0o077):
+            raise ValueError('keys must be owner-only')
+        b = inp.read(limit+1)
+        if not 0 < len(b) <= limit:
+            raise ValueError('file changed or out of bounds')
+        return b
+
+def write_new(path, data):
+    # Use a private sibling and atomically expose the complete file without overwrite.
+    if WINDOWS:
+        from windows_local_security import require_local, restrict_private
+        path = require_local(path)
+    fd, temp = tempfile.mkstemp(prefix='.privacy-stage-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'wb') as f:
+            if WINDOWS:
+                restrict_private(Path(temp))
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.link(temp,path,follow_symlinks=False)
+    finally:
+        os.unlink(temp)
+
+def crypto(program, args=(), payload=None):
+    binary = shutil.which(program)
+    if not binary:
+        raise ValueError('age 1.4 required')
+    if WINDOWS:
+        from windows_local_security import require_local
+        binary = str(require_local(Path(binary)))
+    p = subprocess.run([binary,*args], input=payload, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=25, check=False)
+    if p.returncode or not 0 < len(p.stdout) <= MAX_ARTIFACT:
+        raise ValueError('age operation failed')
+    return p.stdout
+
+def recipient(data):
+    p = [s.strip() for s in data.decode('ascii').splitlines() if s.strip() and not s.startswith('#')]
+    if len(p) != 1 or not RECIPIENT.fullmatch(p[0]):
+        raise ValueError('one native age post-quantum recipient required')
+    return p[0]
+
+def setup():
+    directory = config()
+    if WINDOWS:
+        from windows_local_security import require_local, restrict_private, check_private
+        directory = require_local(directory)
+    try:
+        directory.mkdir(mode=0o700,parents=True,exist_ok=False)
+    except FileExistsError:
+        pass
+    else:
+        if WINDOWS:
+            restrict_private(directory)
+    info = directory.lstat()
+    if WINDOWS:
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError('private configuration directory required')
+        check_private(directory)
+    elif not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('private configuration directory required')
+    private = directory/'identity.agekey'
+    public = directory/'recipient.agepub'
+    if private.exists() or public.exists():
+        raise ValueError('existing keys; no replacement')
+    key = crypto('age-keygen')
+    # Derive public half through stdin; private never appears in argv or stdout.
+    pub = recipient(crypto('age-keygen',['-y'],key))
+    write_new(private,key)
+    try:
+        write_new(public,(pub+'\n').encode('ascii'))
+    except Exception:
+        private.unlink(missing_ok=True)
+        raise
+    return {'state':'LOCAL_KEYS_READY'}
+
+def offsets_plain(s, extra):
+    out = [(a,b,False) for a,b,_ in local_candidates(s)]
+    if extra:
+        out.extend((a,b,False) for a,b,_ in imported_candidates(s,extra))
+    # Explicit whole-field treatment for JSON-like labels in plain notes.
+    for line in re.finditer(r'(?m)^(?P<key>[^:\r\n：]{1,80})(?P<sep>[:：])[ \t]*(?P<value>[^\r\n]+)',s):
+        k,v=line['key'].strip(),line['value']
+        if (k=='STATUS' and v in {'PARTIAL','RECEIVED','PENDING'}) or (k=='NEXT' and v in {'1400','1500','1600'}):
+            continue
+        if field(k)!='UNKNOWN':
+            out.append((*line.span('value'),False))
+        else:
+            out.append((*line.span(),False))
+    return out
+
+def offsets_json(s, jsonl):
+    decoder=json.JSONDecoder(parse_constant=lambda _:(_ for _ in ()).throw(ValueError('invalid JSON literal')))
+    out=[]
+    def scan(part, base):
+        def ws(i):
+            while i<len(part) and part[i] in ' \t\r\n': i+=1
+            return i
+        def value(i,d):
+            if d>24:raise ValueError('nesting')
+            i=ws(i)
+            if i==len(part):raise ValueError('missing JSON value')
+            if part[i] in '[{':
+                obj=part[i]=='{';end='}' if obj else ']'
+                i=ws(i+1);seen=set()
+                if i<len(part) and part[i]==end:return i+1
+                while True:
+                    if obj:
+                        start=i
+                        key,i=decoder.raw_decode(part,i)
+                        if not isinstance(key,str) or key in seen:raise ValueError('bad or duplicate JSON key')
+                        seen.add(key)
+                        if field(key)=='UNKNOWN':
+                            out.append((base+start,base+i,True))
+                        i=ws(i)
+                        if i>=len(part) or part[i]!=':':raise ValueError('missing JSON colon')
+                        i+=1
+                    i=ws(value(i,d+1))
+                    if i>=len(part):raise ValueError('unclosed JSON')
+                    if part[i]==end:return i+1
+                    if part[i]!=',':raise ValueError('bad JSON separator')
+                    i=ws(i+1)
+            else:
+                _,end=decoder.raw_decode(part,i)
+                out.append((base+i,base+end,True))
+                if len(out)>MAX_SLOTS:raise ValueError('too many values')
+                return end
+        start=ws(0)
+        if start==len(part) or part[start] not in '[{':raise ValueError('JSON object or array required')
+        if ws(value(start,0))!=len(part):raise ValueError('extra JSON data')
+    if jsonl:
+        n=0
+        for line in s.splitlines(keepends=True):
+            if line.strip():scan(line,n)
+            n+=len(line)
+    else:scan(s,0)
+    return out
+
+def offsets_table(s, sep, layout):
+    # Validate CSV/TSV with the standard parser, then map exact source lexemes.
+    rows=list(csv.reader(io.StringIO(s,newline=''),strict=True,delimiter=sep))
+    if not rows or not rows[0] or sum(map(len,rows))>MAX_SLOTS:
+        raise ValueError('table bounds')
+    if layout=='pairs':
+        if any(len(r)!=2 or not r[0].strip() for r in rows):raise ValueError('expected two columns')
+    elif len(rows)<2 or any(len(r)!=len(rows[0]) for r in rows) or not all(v.strip() for v in rows[0]):
+        raise ValueError('rectangular table required')
+    if layout=='columns' and len({v.strip() for v in rows[0]})!=len(rows[0]):
+        raise ValueError('duplicate headings')
+    records=[]
+    i=0
+    while i<len(s):
+        rec=[]
+        while True:
+            start=i
+            if i<len(s) and s[i]=='"':
+                i+=1
+                while i<len(s):
+                    if s[i]=='"':
+                        i+=1
+                        if i>=len(s) or s[i]!='"':break
+                    i+=1
+                else:raise ValueError('unclosed quoted field')
+                if i<len(s) and s[i] not in sep+'\r\n':raise ValueError('extra characters')
+            else:
+                while i<len(s) and s[i] not in sep+'\r\n':
+                    if s[i]=='"':raise ValueError('ambiguous quoting')
+                    i+=1
+            rec.append((start,i))
+            if i>=len(s) or s[i]!=sep:break
+            i+=1
+        records.append(rec)
+        if i<len(s) and s[i]=='\r':i+=1
+        if i<len(s) and s[i]=='\n':i+=1
+    if [len(r) for r in rows]!=[len(r) for r in records]:
+        raise ValueError('ambiguous field positions')
+    out=[]
+    for i,(row,rec) in enumerate(zip(rows,records)):
+        for j,(v,(a,b)) in enumerate(zip(row,rec)):
+            label = (i==0 if layout=='columns' else j==0)
+            if not label or field(v)=='UNKNOWN':
+                if b>a:out.append((a,b,False))
+    return out
+
+def merged_hits(hits):
+    cooked=[]
+    for a,b,quote in sorted(set(hits)):
+        if not 0<=a<b:raise ValueError('invalid offsets')
+        if cooked and a<cooked[-1][1]:
+            if quote or cooked[-1][2]:raise ValueError('overlapping structured values')
+            cooked[-1]=(cooked[-1][0],max(b,cooked[-1][1]),False)
+        else:cooked.append((a,b,quote))
+    return cooked
+
+def make_mask(raw,suffix,layout,extra=None):
+    text=raw.decode('utf-8')
+    if '\0' in text or not text.strip():raise ValueError('not UTF-8 text')
+    bom=int(text.startswith('\ufeff'));s=text[bom:]
+    if suffix in ('.json','.jsonl'):
+        if extra:raise ValueError('external spans are text-only')
+        hits=offsets_json(s,suffix=='.jsonl')
+    elif suffix in ('.csv','.tsv'):
+        if extra:raise ValueError('external spans are text-only')
+        hits=offsets_table(s,'\t' if suffix=='.tsv' else ',',layout)
+    elif suffix in ('.txt','.md','.markdown'):
+        if suffix in ('.md','.markdown') and re.search(r'(?m)^(?:\s*\||[ :|-]*---[ :|-]*\|)',s):
+            raise ValueError('Markdown table is not a reversible plain note')
+        if bom and extra:raise ValueError('external spans require UTF-8 without BOM')
+        hits=offsets_plain(s,extra)
+    else:raise ValueError('unsupported default reversible format')
+    hits=merged_hits([(a+bom,b+bom,q) for a,b,q in hits])
+    if not hits or len(hits)>MAX_SLOTS:
+        raise ValueError('no verified candidates, or too many')
+    for _ in range(8):
+        job=secrets.token_hex(16);prefix=f'ZPRIV2_{job}_'
+        if prefix not in text:break
+    else:raise ValueError('token namespace collision')
+    buf=[];m=[];pos=cursor=0;used=set()
+    for a,b,quote in hits:
+        if b>len(text):raise ValueError('out of bounds')
+        unchanged=text[pos:a];buf.append(unchanged);cursor+=len(unchanged)
+        for _ in range(8):
+            token=f'{prefix}{secrets.token_hex(16)}_END'
+            if token not in used:break
+        else:raise ValueError('slot collision')
+        used.add(token)
+        new=json.dumps(token) if quote else token
+        m.append({'pos':cursor,'token':token,'replacement':new,'original':text[a:b]})
+        buf.append(new);cursor+=len(new);pos=b
+    buf.append(text[pos:])
+    masked=''.join(buf).encode('utf-8')
+    return masked,{'format':RECEIPT,'job':job,'suffix':suffix,'masked_sha256':digest(masked),
+                   'original_sha256':digest(raw),'slots':m}
+
+def make_xlsx_mask(raw, layout):
+    from reversible_xlsx import project_xlsx
+    job = secrets.token_hex(16)
+    slots = []
+    used = set()
+
+    def token(original):
+        if len(slots) >= MAX_SLOTS:
+            raise ValueError('too many workbook spans')
+        t = f'ZPRIV2_{job}_{secrets.token_hex(16)}_END'
+        if t in used:
+            raise ValueError('workbook token collision')
+        used.add(t)
+        slots.append({'token': t, 'original': original})
+        return t
+
+    def cell(text):
+        parts = []
+        pos = 0
+        for a, b, _ in merged_hits(offsets_plain(text, None)):
+            parts.extend((text[pos:a], token(text[a:b])))
+            pos = b
+        return ''.join(parts) + text[pos:]
+
+    masked = project_xlsx(raw, cell, layout=layout, redact_value=token)
+    if not slots:
+        raise ValueError('no workbook candidates; human review required')
+    return masked, {'format': XLSX_RECEIPT, 'job': job, 'suffix': '.xlsx',
+                    'masked_sha256': digest(masked), 'original_sha256': digest(raw),
+                    'slots': slots, 'original_workbook': base64.b64encode(raw).decode('ascii')}
+
+
+def mask(path,directory,layout,context):
+    ext=path.suffix.lower()
+    if ext not in SUFFIXES | {'.xlsx'}:raise ValueError('unsupported reversible format')
+    if WINDOWS:
+        from windows_local_security import require_local, restrict_private
+        directory = require_local(directory)
+    pub=recipient(read_regular(config()/'recipient.agepub',4096))
+    if ext == '.xlsx':
+        if context:raise ValueError('context spans unsupported for workbook')
+        raw=read_regular(path,MAX_WORKBOOK)
+        masked,receipt=make_xlsx_mask(raw,layout)
+    else:
+        raw=read_regular(path,MAX_SOURCE)
+        extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
+        masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra)
+    payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
+    if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
+    sealed=crypto('age',['--encrypt','--recipient',pub],payload)
+    directory.mkdir(mode=0o700,parents=False,exist_ok=False)
+    # Expose the complete ciphertext before atomically exposing the complete preview.
+    target=directory/'mapping.age'
+    try:
+        if WINDOWS:
+            restrict_private(directory)
+        write_new(target,sealed)
+        write_new(directory/('masked'+ext),masked)
+    except Exception:
+        target.unlink(missing_ok=True)
+        directory.rmdir()
+        raise
+    result = {'state':'REVIEW_REQUIRED','mapping':'mapping.age','masked':'masked'+ext,'masked_spans':len(receipt['slots'])}
+    if ext == '.xlsx':
+        result['workbook_preview'] = 'VISIBLE_VALUES_ONLY'
+    return result
+
+def restore_workbook(masked, receipt):
+    if set(receipt) != {'format', 'job', 'suffix', 'masked_sha256', 'original_sha256', 'slots', 'original_workbook'}:
+        raise ValueError('workbook receipt fields')
+    job = receipt['job']
+    slots = receipt['slots']
+    if (receipt['suffix'] != '.xlsx' or not isinstance(job, str) or not re.fullmatch('[0-9a-f]{32}', job)
+        or digest(masked) != receipt['masked_sha256']
+        or not isinstance(slots, list) or not 0 < len(slots) <= MAX_SLOTS):
+        raise ValueError('wrong or edited workbook pair')
+    tokens = set()
+    for slot in slots:
+        if (not isinstance(slot, dict) or set(slot) != {'token', 'original'}
+            or not isinstance(slot['token'], str) or not TOKEN.fullmatch(slot['token'])
+            or not slot['token'].startswith(f'ZPRIV2_{job}_') or slot['token'] in tokens
+            or not isinstance(slot['original'], str) or not slot['original']):
+            raise ValueError('invalid workbook slot')
+        tokens.add(slot['token'])
+    raw = base64.b64decode(receipt['original_workbook'], validate=True)
+    if not 0 < len(raw) <= MAX_WORKBOOK or digest(raw) != receipt['original_sha256']:
+        raise ValueError('wrong workbook original')
+    return raw
+
+
+def restore_bytes(masked,receipt):
+    if isinstance(receipt,dict) and receipt.get('format') == XLSX_RECEIPT:
+        return restore_workbook(masked, receipt)
+    if not isinstance(receipt,dict) or set(receipt)!= {'format','job','suffix','masked_sha256','original_sha256','slots'}:
+        raise ValueError('receipt fields')
+    job=receipt['job'];slots=receipt['slots'];prefix=f'ZPRIV2_{job}_'
+    if (receipt['format']!=RECEIPT or not isinstance(job,str) or not re.fullmatch('[0-9a-f]{32}',job)
+        or receipt['suffix'] not in SUFFIXES or not isinstance(slots,list) or not 0<len(slots)<=MAX_SLOTS
+        or not HEX.fullmatch(receipt['original_sha256']) or digest(masked)!=receipt['masked_sha256']):
+        raise ValueError('wrong, edited, or unsupported pair')
+    s=masked.decode('utf-8');out=[];i=0;used=set()
+    for r in slots:
+        if not isinstance(r,dict) or set(r)!= {'pos','token','replacement','original'}:
+            raise ValueError('slot fields')
+        pos,token,new,orig=r['pos'],r['token'],r['replacement'],r['original']
+        if (type(pos) is not int or not i<=pos<=len(s) or not TOKEN.fullmatch(token) or not token.startswith(prefix)
+            or token in used or new not in (token,json.dumps(token)) or not isinstance(orig,str) or not orig
+            or not s.startswith(new,pos) or prefix in s[i:pos]):
+            raise ValueError('invalid token placement')
+        used.add(token);out.extend((s[i:pos],orig));i=pos+len(new)
+    if prefix in s[i:]:raise ValueError('unrecognized tokens')
+    out.append(s[i:]);raw=''.join(out).encode('utf-8')
+    if len(raw)>MAX_SOURCE or digest(raw)!=receipt['original_sha256']:
+        raise ValueError('original mismatch')
+    return raw
+
+def restore(masked_path,mapping,output,confirmed):
+    if not confirmed:raise ValueError('explicit local restore required')
+    key_path=config()/'identity.agekey'
+    # Invoke age with an identity path only after owner, permission and type checks.
+    # With separate OS identities, only the restore process can read this path.
+    identity=read_regular(key_path,4096,private=True)
+    if len([s for s in identity.splitlines() if s.startswith(b'AGE-SECRET-KEY-PQ-')])!=1:
+        raise ValueError('native PQ identity required')
+    sealed=read_regular(mapping,MAX_ARTIFACT)
+    if not sealed.startswith(b'age-encryption.org/v1\n'):raise ValueError('invalid age envelope')
+    want=json.loads(crypto('age',['--decrypt','--identity',str(key_path)],sealed))
+    raw=restore_bytes(read_regular(masked_path,MAX_ARTIFACT),want)
+    # Do not give the original a misleading extension. Filename equality is not required.
+    if output.suffix.lower()!=want['suffix']:raise ValueError('restore extension differs')
+    write_new(output,raw)
+    return {'state':'RESTORED_LOCAL','restored_spans':len(want['slots'])}
+
+def main():
+    p=SafeArguments(description=__doc__)
+    p.add_argument('--strict-linux-isolation',action='store_true',
+                   help='Optional: require the Linux socket guard before opening inputs')
+    modes=p.add_subparsers(dest='cmd',required=True)
+    modes.add_parser('setup-local-keys')
+    m=modes.add_parser('mask');m.add_argument('source',type=Path);m.add_argument('--output-dir',type=Path,required=True)
+    m.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
+    m.add_argument('--local-context-spans',type=Path)
+    r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
+    r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
+    a=p.parse_args()
+    if not WINDOWS:
+        os.umask(0o077)
+    try:
+        guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
+        if a.cmd=='setup-local-keys':ans=setup()
+        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans)
+        else:ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
+    except Exception:
+        print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
+        return 2
+    print(json.dumps({**ans,'network_guard':guard}))
+    return 0
+
+if __name__=='__main__':
+    sys.exit(main())

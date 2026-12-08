@@ -2,18 +2,64 @@
 
 [한국어](../README.md) · [English](README.en.md)
 
-> **外部送信の前に、人が最終確認してください。** 自動処理は可能な範囲に限られ、本文・添付・画像・非表示情報・ログに機微情報が残り、送信される可能性があります。法令が認める範囲で、提供者は利用結果や損害について責任を負いません。無保証で現状のまま提供します。この試用版に実在する顧客情報を入力しないでください。
+> **外部送信の直前に、送るファイルそのものを人が確認してください。** 自動マスキングには限界があり、本文、ファイル名、添付、画像、非表示データやログなどに機微情報が残る可能性があります。テストに合格しても、検出がゼロ件でも、安全性、法令遵守、送信許可の証明にはなりません。法令で認められる範囲で、本ソフトウェアは無保証で現状のまま提供され、提供者は利用、処理漏れ、またはそれらによる損害について責任を負いません。合成データ用のデモには実在する顧客の情報を入力しないでください。
 
-## インストールと使い方
+## 自分の PC で行う復元可能なマスキング
 
-1. リポジトリを複製するか ZIP を展開します。隠しフォルダ .codex と .agents も残してください。本番環境と分けます。
-2. Python 3.10 以上で、ルートから python -m unittest discover -s tests -v を実行します。追加パッケージや API キーは不要です。Windows では必要に応じて py -3 を使います。
-3. 最小限のデモ: python scripts/demo.py mask --lang ja --mode minimal
-4. 復元可能な合成デモ: python scripts/demo.py mask --lang ja --mode token
-5. 復元は自分の端末で別途実行します: python scripts/demo.py restore --job JOB_ID --confirm-synthetic-only。JOB_ID を実際の ID に置き換えます。チャットに復元した本文を出力しません。
-6. Codex では設定を確認してから、financial_privacy_mask または、明示的な別依頼がある場合のみ financial_privacy_restore を選びます。
+ローカル CLI は、**確認用のマスキング済みファイル**と**暗号化した復元ファイル**（`mapping.age`）を別々に出力します。AI API を呼び出さず、ファイルもアップロードしません。原本、秘密鍵、復元ファイル、復元後のファイルは、クラウドチャットやログ、同期フォルダ、クラウド上のエージェントが開ける作業フォルダに置かないでください。外部に送る必要があり、承認を得た場合は、人が最終確認したマスキング済みファイルだけを送ります。このツールは PC と OS が侵害されていないことを前提とします。マルウェア感染、メモリからの漏えい、同期設定は検査せず、標準設定では OS レベルで通信を遮断しません。
 
-日本語は案内文書・固定の合成テキスト例を提供しています。日本語の一般的な個人情報検出は未検証です。OCR は下記の固定帳票プレビューに限定されます。別添の 100 件の試験は韓国語金融業務の限定例で、外部 AI に送っていません。実運用では、別権限のローカル処理と送信前検査を実装してください。
+### インストールと合成データでの試用
+
+リポジトリを取得または展開する際は、`.codex/` と `.agents/` も残してください。検証用の構成は CPython 3.12 と、信頼できる配布元の [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0) です。`age` と `age-keygen`（Windows では `.exe`）を PATH に登録し、`age --version` で確認します。Excel 処理用パッケージはファイルを扱う前にインストールし、最初は実務データではなく合成データを使います。
+
+**Windows（PowerShell、ネイティブ CPython x64、ローカル NTFS）:** CLI の実行に WSL2 や Excel は不要です。同期されないローカルドライブ上の絶対パスを指定してください。以下は `C:\LocalWork` が存在し、`review-001` と `restored.xlsx` が存在しない場合の例です。
+
+```powershell
+py -3.12 -m pip install -r requirements-reversible.txt
+$env:PRIVACY_NATIVE_REQUIRE_AGE = '1'
+py -3.12 -m unittest discover -s tests -p 'test_windows_local_security.py' -v
+py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
+
+py -3.12 scripts/reversible_file.py setup-local-keys
+py -3.12 scripts/reversible_file.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
+py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+```
+
+**Linux（シェル）:** リポジトリのルートで実行します。OS レベルでソケットを制限する場合はサブコマンドの前に `--strict-linux-isolation` を指定します（任意、libseccomp が必要）。
+
+```bash
+python3.12 -m pip install -r requirements-reversible.txt
+PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
+
+python3.12 scripts/reversible_file.py setup-local-keys
+python3.12 scripts/reversible_file.py mask sample.xlsx --output-dir ./review-001
+python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
+```
+
+### 鍵と復元の仕組み
+
+- 鍵ペアは、復元を許可されたアカウントで初回に作成します。公開鍵 `recipient.agepub` は復元ファイルの暗号化に使います。出所を確認したうえで、マスキング担当のアカウントに配置できます。秘密鍵 `identity.agekey` は、復元が許可された環境だけに保管します。復元ファイルと一緒に共有しないでください。秘密鍵を失うと既存の復元ファイルを開けないため、必要な場合は、別のアクセス制限された場所にバックアップします。
+- 既定の鍵の保存先は Windows では `%LOCALAPPDATA%\financial-privacy`、Linux では `$XDG_CONFIG_HOME/financial-privacy/`（未設定なら `~/.config/financial-privacy/`）です。Windows では、復元用の秘密鍵に他のユーザーがアクセスできない設定であることを確認します。同じアカウントでエージェントやコマンドを分けても、OS の権限は分離されません。
+- Excel の復元ファイルには、値の対応情報だけでなく、**原本のブック全体を暗号化したコピー**が含まれます。原本と同じ機密性で扱ってください。復元には、変更していないマスキング済みファイル、それと対になった暗号化済みの復元ファイル、対応する秘密鍵が必要です。編集、再保存、AI による書き換えを行ったファイルは復元対象外です。既存ファイルは上書きしません。暗号化とハッシュの一致は作成者の証明ではないため、信頼できる経路で受け取った組だけを復元します。
+
+### 対応範囲と検証
+
+- **Excel `.xlsx`:** 単純な表やキーと値の一覧に対応します（原本は最大 5,000,000 バイト。別途、構造上の制限があります）。出力は表示されているセルの値を基に作った別のブックです。非表示のシート・行・列、コメント、リンク、原本のメタデータは引き継ぎません。表示セルに数式があるか、結合セルがある場合は処理を止めます。`.xls` と `.xlsm` は非対応です。Excel の既定値は `--layout auto` です。見出し行を持つ表には `columns`、2列のキーと値には `pairs` を、構造が分かっている場合に指定できます。未知の見出しや自由記述欄は人が確認します。
+- **その他の復元対象:** UTF-8 の TXT、表のない単純な Markdown メモ、CSV/TSV、JSON/JSONL。ほかの文書、画像、音声のプレビューは別機能であり、不可逆です。復元可能な CLI の代わりに無断で使わないでください。
+- **検証:** Linux での合成テストでは、バイト単位での復元、異なる鍵や変更されたファイルの拒否、標準 CLI の対象処理が通信を試みないことを確認しています。リリース用 CI は Linux と Windows ネイティブの両方の CLI チェックを必須とします。対象リビジョンの結果は [GitHub Actions](https://github.com/pineful/financial-privacy-skills/actions) で確認してください。CI が通っても、デスクトップ版 Excel の画面動作や各社の PC 設定まで検証したことにはなりません。承認された自分の PC で合成テストに合格してから実務データを扱います。[Windows の詳細](windows-native.ko.md)、[復元可能な形式の詳細](reversible-files.ko.md)（いずれも韓国語）、[セキュリティ](../SECURITY.md)を参照してください。
+- **言語の制限:** 英語・日本語の案内や、韓国語・英語・日本語の固定の合成デモは、任意の言語の個人情報検出を保証するものではありません。自由文の検出ルールは主に韓国語向けです。日本語 OCR は後述の限られた用途だけを対象とします。
+
+## 合成デモと Codex の役割
+
+標準ライブラリだけを使うデモには Python 3.10 以上が必要です。API キーは不要です。
+
+```bash
+python scripts/demo.py mask --lang ja --mode minimal
+python scripts/demo.py mask --lang ja --mode token
+python scripts/demo.py restore --job JOB_ID --confirm-synthetic-only
+```
+
+`JOB_ID` はデモが返した ID に置き換えてください。`minimal` は不可逆です。`token` は合成例であり、上記の暗号化ファイル処理とは異なります。`--lang` に `ko`、`en`、`ja` を指定できます。Codex では設定を確認してからマスキングエージェントを使います。復元エージェントには、明示的な別依頼がある場合に安全な実行記録の確認だけを任せます。原本や復元情報を読み込ませたり、アップロードを任せたりしないでください。モデルの回答は、アプリが実際に送信した内容の証明ではありません。
 
 ## 会議音声（試作）
 [音声の操作方法と合成サンプル](meeting-audio.ko.md)。分かれて読み上げた数字・文字を要確認候補としてまとめ、人が確認した WAV の時間部分をビープ音に置換します。姓と名の境界を確認できる場合に限り、姓を残せます。オプションのローカル音声認識 CLI は確認用 WAV を作成します。モデル本体と姓・名の自動境界判定は含みません。
