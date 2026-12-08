@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 from ko_text_review import local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
@@ -409,17 +410,21 @@ def restore_bytes(masked,receipt):
         raise ValueError('original mismatch')
     return raw
 
-def restore(masked_path,mapping,output,confirmed):
-    if not confirmed:raise ValueError('explicit local restore required')
+def decrypt_map_bytes(sealed):
     key_path=config()/'identity.agekey'
     # Invoke age with an identity path only after owner, permission and type checks.
     # With separate OS identities, only the restore process can read this path.
     identity=read_regular(key_path,4096,private=True)
     if len([s for s in identity.splitlines() if s.startswith(b'AGE-SECRET-KEY-PQ-')])!=1:
         raise ValueError('native PQ identity required')
-    sealed=read_regular(mapping,MAX_ARTIFACT)
     if not sealed.startswith(b'age-encryption.org/v1\n'):raise ValueError('invalid age envelope')
-    want=json.loads(crypto('age',['--decrypt','--identity',str(key_path)],sealed))
+    return crypto('age',['--decrypt','--identity',str(key_path)],sealed)
+
+
+def restore(masked_path,mapping,output,confirmed):
+    if not confirmed:raise ValueError('explicit local restore required')
+    sealed=read_regular(mapping,MAX_ARTIFACT)
+    want=json.loads(decrypt_map_bytes(sealed))
     raw=restore_bytes(read_regular(masked_path,MAX_ARTIFACT),want)
     # Do not give the original a misleading extension. Filename equality is not required.
     if output.suffix.lower()!=want['suffix']:raise ValueError('restore extension differs')
@@ -437,6 +442,15 @@ def main():
     m.add_argument('--local-context-spans',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
+    for action in ('plan-result','restore-result'):
+        entry = modes.add_parser(action)
+        entry.add_argument('result',type=Path)
+        entry.add_argument('--pair', type=Path, nargs=2, action='append', required=True,
+                           metavar=('MASKED','MAPPING'))
+        if action == 'restore-result':
+            entry.add_argument('--approval-digest', required=True)
+            entry.add_argument('--output',type=Path,required=True)
+            entry.add_argument('--confirm-local-restore',action='store_true')
     a=p.parse_args()
     if not WINDOWS:
         os.umask(0o077)
@@ -444,7 +458,13 @@ def main():
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans)
-        else:ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
+        elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
+        else:
+            import result_rehydration
+            ans=result_rehydration.run(a.result,a.pair,SimpleNamespace(read_regular=read_regular,
+                decrypt_map_bytes=decrypt_map_bytes,write_new=write_new),
+                expected=getattr(a,'approval_digest',None), output=getattr(a,'output',None),
+                confirmed=getattr(a,'confirm_local_restore',False))
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2

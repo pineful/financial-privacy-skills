@@ -1,0 +1,204 @@
+"""Optional local-only stdio broker. Stage real paths in the local terminal, not in prompts."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import threading
+
+from reversible_file import config, read_regular, write_new, WINDOWS
+
+JOB = re.compile(r'[0-9a-f]{32}\Z')
+MAX_MSG = 64 * 1024
+ENGINE = Path(__file__).resolve().with_name('reversible_file.py')
+TOOLS = {'mask_job':'mask','restore_job':'restore-result'}
+
+
+def protected(path, *, create=False):
+    if WINDOWS:
+        from windows_local_security import require_local, restrict_private, check_private
+        path = require_local(path)
+    if create:
+        try:
+            path.mkdir(mode=0o700)
+            if WINDOWS:
+                restrict_private(path)
+        except FileExistsError:
+            pass
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError('private directory required')
+    if WINDOWS:
+        check_private(path)
+    else:
+        info = path.stat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('private directory required')
+    return path
+
+
+def job_root(create=False):
+    base=config()
+    # Key setup stays a separate, human-run action.
+    protected(base)
+    return protected(base/'jobs',create=create)
+
+
+def local_path(value):
+    p=Path(value)
+    if WINDOWS:
+        from windows_local_security import require_local
+        return str(require_local(p))
+    if not p.is_absolute() or p.is_symlink():
+        raise ValueError('local absolute path required')
+    return str(p)
+
+
+def stage(root, kind, inputs):
+    job=secrets.token_hex(16)
+    d=protected(root/job,create=True)
+    record={'kind':kind,**inputs}
+    raw=json.dumps(record,ensure_ascii=False).encode()
+    if not 0 < len(raw) <= MAX_MSG:
+        raise ValueError('staged job size limit')
+    write_new(d/'request.json',raw)
+    return {'state':'STAGED_LOCAL','job_id':job}
+
+
+def run_job(root, name, arguments):
+    job=None
+    try:
+        candidate=arguments['job_id'] if isinstance(arguments,dict) and set(arguments)=={'job_id'} else None
+        if not isinstance(candidate,str) or not JOB.fullmatch(candidate) or name not in TOOLS:
+            raise ValueError('invalid request')
+        job=candidate
+        d=protected(root/job)
+        record=json.loads(read_regular(d/'request.json',MAX_MSG,private=True))
+        op=TOOLS[name]
+        if record['kind'] != op:
+            raise ValueError('wrong operation')
+        if op=='mask' and set(record)=={'kind','source','layout'} and record['layout'] in ('auto','pairs','columns'):
+            args=[op,local_path(record['source']),'--output-dir',str(d/'result'),'--layout',record['layout']]
+            expected='REVIEW_REQUIRED'
+        elif op=='restore-result' and set(record)=={'kind','result','pairs','digest'} and re.fullmatch(r'[0-9a-f]{64}',record['digest']):
+            path=local_path(record['result'])
+            if not isinstance(record['pairs'],list) or not 1<=len(record['pairs'])<=16:
+                raise ValueError('pair scope')
+            args=[op,path,'--approval-digest',record['digest'],'--confirm-local-restore','--output',str(d/('restored'+Path(path).suffix.lower()))]
+            for pair in record['pairs']:
+                if not isinstance(pair,list) or len(pair)!=2:
+                    raise ValueError('pair scope')
+                args+=['--pair',*(local_path(p) for p in pair)]
+            expected='RESTORED_LOCAL'
+        else:
+            raise ValueError('bad job scope')
+        # Atomically claim only the intended action: prevent race/replay across server instances.
+        write_new(d/'claimed',b'local only\n')
+        result=subprocess.run([sys.executable,str(ENGINE),*args],capture_output=True,timeout=90)
+        if result.returncode or len(result.stdout)>MAX_MSG:
+            raise ValueError('local processor did not complete')
+        state=json.loads(result.stdout)['state']
+        if state not in ({expected,'RESULT_RESTORED_LOCAL'} if op=='restore-result' else {expected}):
+            raise ValueError('unexpected local processor status')
+        return {'state':expected,'job_id':job}
+    except Exception:
+        return {'state':'BLOCKED',**({'job_id':job} if job else {})}
+
+
+def serve(root):
+    # No environment sampling, paths, subprocess output, results or request text are echoed.
+    lock=threading.Lock()
+    slots=threading.BoundedSemaphore(4)
+
+    def respond(i, result=None, error=None):
+        if i is None:
+            return
+        outgoing={'jsonrpc':'2.0','id':i}
+        outgoing.update({'error':error} if error else {'result':result})
+        with lock:
+            print(json.dumps(outgoing,separators=(',',':')),flush=True)
+
+    def reply_call(i, params):
+        try:
+            status=run_job(root,params.get('name'),params.get('arguments'))
+            respond(i,{'content':[{'type':'text','text':json.dumps(status,separators=(',',':'))}],
+                       'isError':status['state']=='BLOCKED'})
+        finally:
+            slots.release()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        while True:
+            line=sys.stdin.buffer.readline(MAX_MSG+1)
+            if not line or len(line)>MAX_MSG:
+                break
+            try:
+                msg=json.loads(line)
+                i=msg.get('id')
+                if (i is not None and type(i) not in (str,int)) or (isinstance(i,str) and len(i)>128):
+                    continue
+                if msg.get('jsonrpc')!='2.0' or i is None:
+                    continue
+                method=msg.get('method')
+                params=msg.get('params',{})
+                if not isinstance(params,dict):
+                    raise ValueError()
+                if method=='initialize':
+                    version=params.get('protocolVersion')
+                    supported={'2024-11-05','2025-03-26','2025-06-18','2025-11-25'}
+                    respond(i,{'protocolVersion':version if version in supported else '2025-06-18',
+                               'capabilities':{'tools':{}},'serverInfo':{'name':'financial-privacy-local','version':'1'}})
+                elif method=='ping':
+                    respond(i,{})
+                elif method=='tools/list':
+                    respond(i,{'tools':[{'name':tool,'description':'Run a separately staged local job. Accepts only its opaque ID.',
+                      'inputSchema':{'type':'object','properties':{'job_id':{'type':'string','pattern':'^[0-9a-f]{32}$'}},
+                                     'required':['job_id'],'additionalProperties':False}} for tool in TOOLS]})
+                elif method=='tools/call':
+                    if slots.acquire(blocking=False):
+                        pool.submit(reply_call,i,params)
+                    else:
+                        respond(i,{'content':[{'type':'text','text':'{"state":"BUSY"}'}],'isError':True})
+                else:
+                    respond(i,error={'code':-32601,'message':'Unsupported method'})
+            except (AttributeError, ValueError, TypeError):
+                continue
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    modes=p.add_subparsers(dest='mode',required=True)
+    modes.add_parser('serve')
+    mask=modes.add_parser('stage-mask')
+    mask.add_argument('source')
+    mask.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
+    restore=modes.add_parser('stage-restore-result')
+    restore.add_argument('result')
+    restore.add_argument('--pair',nargs=2,action='append',required=True)
+    restore.add_argument('--approval-digest',required=True)
+    restore.add_argument('--confirm-local-restore',action='store_true')
+    args=p.parse_args()
+    try:
+        if not WINDOWS:
+            os.umask(0o077)
+        root=job_root(create=True)
+        if args.mode=='serve':
+            serve(root)
+        elif args.mode=='stage-mask':
+            print(json.dumps(stage(root,'mask',{'source':local_path(args.source),'layout':args.layout})))
+        else:
+            if (not args.confirm_local_restore or not re.fullmatch(r'[0-9a-f]{64}',args.approval_digest)
+                    or not 1<=len(args.pair)<=16):
+                raise ValueError('approval scope is required')
+            print(json.dumps(stage(root,'restore-result',{'result':local_path(args.result),
+                  'pairs':[[local_path(p) for p in pair] for pair in args.pair],'digest':args.approval_digest})))
+    except Exception:
+        print('BLOCKED: verify local trust, paths and approval.',file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__=='__main__':
+    sys.exit(main())

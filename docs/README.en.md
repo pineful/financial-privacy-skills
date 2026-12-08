@@ -49,6 +49,10 @@ python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-
 - **Evidence:** synthetic Linux checks include byte-exact recovery, wrong-key or changed-file rejection, and network-attempt testing of the exercised default CLI. Release CI requires both Linux and native Windows CLI checks. See [GitHub Actions](https://github.com/pineful/financial-privacy-skills/actions) for the result on the exact revision. Neither CI nor successful CLI use verifies the Excel desktop UI or your corporate PC configuration. Do not use the CLI on real data until the applicable synthetic self-tests have passed on your own approved PC. See [Korean Windows details](windows-native.ko.md), [reversible format details](reversible-files.ko.md), and [security](../SECURITY.md).
 - **Language limits:** English and Japanese documentation, and fixed Korean/English/Japanese synthetic demos, do not certify arbitrary multilingual PII detection. The free-text detector focuses on Korean; fixed Japanese OCR has a separate narrow scope described below.
 
+## Restoring tokens in a cloud-edited result
+
+Use [the local workflow guide](cloud-result-local-restore.ko.md) to send only a reviewed masked copy. Use `plan-result` and `restore-result` to verify the edited result against the original local masked-file/encrypted-map pairs and then restore known tokens locally. The original `restore` command is for byte-exact recovery, not edited results. For a simple column-name Excel merge, use the local merge program instead. [Local Codex, Claude Code and Gemini CLI setup](local-vendor-adapters.md) does not include web chat.
+
 ## Separate synthetic demo and Codex handoff
 
 The standard-library demo uses Python 3.10 or later and requires no API key. Examples:
@@ -59,7 +63,7 @@ python scripts/demo.py mask --lang en --mode token
 python scripts/demo.py restore --job JOB_ID --confirm-synthetic-only
 ```
 
-Replace `JOB_ID` with the result returned by the demo. `minimal` is irreversible; `token` is only a synthetic example and is not the encrypted file workflow above. Try `ko`, `en`, or `ja` with `--lang`. In Codex, review the project configuration before using the masking agent or, for a separate explicit request, the restoration agent. The agents may inspect safe receipts; they must not upload or ingest originals or restore secrets into chat. A model's reply is not evidence of what the app transmitted. See [Codex custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Skills](https://learn.chatgpt.com/docs/build-skills).
+Replace `JOB_ID` with the result returned by the demo. `minimal` is irreversible; `token` is only a synthetic example and is not the encrypted file workflow above. Try `ko`, `en`, or `ja` with `--lang`. In the Codex project, invoke `$mask-financial-pii` or, on a separate explicit request, `$restore-financial-pii`. Each independent request starts a fresh named worker with a separate job ID and output location. Overlap depends on when the client delivers the second request and on available worker slots. If named delegation is unavailable, stop and use the local CLI instead; never hand original files, maps, or keys to a model. A model's reply is not evidence of what the app transmitted. See [Codex custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Skills](https://learn.chatgpt.com/docs/build-skills).
 
 ## Experimental meeting audio
 See the [audio instructions and examples](meeting-audio.ko.md). The separate redact-meeting-audio skill groups spoken digit/letter fragments for review and can replace a human-approved WAV interval with a beep across both channels. It retains a surname only if the boundary was verified. The optional local-ASR CLI can prepare a review-only WAV; the model weights and automatic surname boundary alignment are not bundled. Do not upload recordings or timestamps containing real secrets.

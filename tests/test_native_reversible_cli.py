@@ -1,4 +1,5 @@
 """Run the real local CLI with disposable synthetic data only, including on Windows."""
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
@@ -125,6 +126,37 @@ class NativeCLI(unittest.TestCase):
         self.assertFalse(dst.exists())
         self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore')
         self.assertEqual(source.read_bytes(),dst.read_bytes())
+
+    def test_overlapping_requests_keep_distinct_outputs(self):
+        def mask_job(index):
+            private = f'SYNTHETIC-ACCOUNT-{index}'
+            other = f'SYNTHETIC-ACCOUNT-{1-index}'
+            source = self.p / f'source-{index}.txt'
+            source.write_text(f'계좌번호: {private}\nSTATUS: RECEIVED\n', encoding='utf-8')
+            out = self.p / f'job-{index}'
+            self.assertEqual(self.call('mask', source, '--output-dir', out,
+                                       cfg=self.mask_cfg)['state'], 'REVIEW_REQUIRED')
+            data = (out/'masked.txt').read_text(encoding='utf-8')
+            for marker in (private, other):
+                self.assertNotIn(marker,data)
+            return source,out
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a,b = list(pool.map(mask_job, (0,1)))
+        self.assertNotEqual((a[1]/'masked.txt').read_bytes(),(b[1]/'masked.txt').read_bytes())
+        rejected = self.p/'crossed.txt'
+        for one,other in [(a,b),(b,a)]:
+            self.call('restore',one[1]/'masked.txt',other[1]/'mapping.age',
+                      '--output',rejected,'--confirm-local-restore',ok=False)
+        self.assertFalse(rejected.exists())
+
+        def restore_job(pair):
+            original, job = pair
+            dest = job/'restored.txt'
+            self.assertEqual(self.call('restore',job/'masked.txt', job/'mapping.age',
+                                       '--output',dest,'--confirm-local-restore')['state'], 'RESTORED_LOCAL')
+            self.assertEqual(dest.read_bytes(),original.read_bytes())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(restore_job,(a,b)))
 
     def test_formula_merge_and_unsafe_formats_hold(self):
         for i, kw in enumerate([{'formula':True},{'merge':True}]):

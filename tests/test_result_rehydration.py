@@ -1,0 +1,175 @@
+"""Run the local edited-result flow against real age and disposable synthetic data."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from openpyxl import Workbook, load_workbook
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / 'scripts' / 'reversible_file.py'
+SYNTHETIC = ('MOCK-ID-A-DEF', 'MOCK-ID-B-XYZ', 'MOCK-AS-TEXT')
+WINDOWS = sys.platform == 'win32'
+
+
+class ResultCLI(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which('age') or not shutil.which('age-keygen'):
+            if os.environ.get('PRIVACY_NATIVE_REQUIRE_AGE') == '1':
+                self.fail('age required')
+            self.skipTest('needs age 1.4.0')
+        self.assertEqual(subprocess.check_output(['age','--version'],text=True).strip(),'v1.4.0')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.p = Path(tmp.name).resolve()
+        self.env = dict(os.environ)
+        self.env['LOCALAPPDATA' if WINDOWS else 'XDG_CONFIG_HOME'] = str(self.p/'keys')
+        self.call('setup-local-keys')
+
+    def call(self, *args, ok=True):
+        runner = ('import runpy,sys; sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; '
+                  'exec("def reject_network(event,args):\\n'
+                  ' if event.startswith(\\\"socket.\\\"): raise RuntimeError(\\\"UNEXPECTED_NETWORK\\\")"); '
+                  'sys.addaudithook(reject_network); runpy.run_path(sys.argv[0], run_name="__main__")')
+        p = subprocess.run([sys.executable,'-c',runner,str(SCRIPT.parent),str(SCRIPT),*map(str,args)],
+                           env=self.env,capture_output=True,timeout=45)
+        combined = (p.stdout+p.stderr).decode('utf-8',errors='replace')
+        for word in (*SYNTHETIC, 'ZPRIV2_', 'AGE-SECRET-KEY-',str(self.p)):
+            self.assertNotIn(word,combined)
+        self.assertEqual(p.returncode,0 if ok else 2,combined)
+        if ok:
+            return json.loads(p.stdout)
+        self.assertFalse(p.stdout)
+
+    def source(self, stem, data, ext='.txt'):
+        file = self.p / (stem+ext)
+        file.write_text(data,encoding='utf-8')
+        return self.mask(file,stem)
+
+    def mask(self, file, name):
+        target = self.p / f'masked-{name}'
+        self.call('mask',file,'--output-dir',target,'--layout','columns')
+        return target/('masked'+file.suffix), target/'mapping.age'
+
+    def txt_pair(self, index):
+        return self.source(f'note-{index}',f'계좌번호: {SYNTHETIC[index]}\n')
+
+    def token(self, path):
+        return path.read_text(encoding='utf-8').strip().split()[-1]
+
+    def test_text_two_pairs_reordered_with_omission_and_no_overwrite(self):
+        a,b = self.txt_pair(0),self.txt_pair(1)
+        c = self.source('unused', '계좌번호: SYNTHETIC-C\n')
+        pasted = self.p/'edited.txt'
+        pasted.write_text('Edited B: '+self.token(b[0])+'\nEdited A: '+self.token(a[0])+'\n',encoding='utf-8')
+        plan = self.call('plan-result',pasted,'--pair',*a,'--pair',*c,'--pair',*b)
+        self.assertEqual(plan['state'],'RESULT_PLAN_REVIEW_REQUIRED')
+        self.assertEqual((plan['input_pairs'],plan['matched_tokens'],plan['omitted_tokens']),(3,2,1))
+        target = self.p/'restored.txt'
+        options = ('--approval-digest',plan['approval_digest'],'--output',target)
+        self.call('restore-result',pasted,'--pair',*b,'--pair',*a,'--pair',*c,*options,ok=False)
+        self.assertFalse(target.exists())
+        done = self.call('restore-result',pasted,'--pair',*b,'--pair',*a,'--pair',*c,
+                         *options,'--confirm-local-restore')
+        self.assertEqual(done['state'],'RESULT_RESTORED_LOCAL')
+        expected = f'Edited B: {SYNTHETIC[1]}\nEdited A: {SYNTHETIC[0]}\n'
+        self.assertEqual(target.read_text(encoding='utf-8'),expected)
+        self.call('restore-result',pasted,'--pair',*b,'--pair',*a,'--pair',*c,
+                  *options,'--confirm-local-restore',ok=False)
+        self.assertEqual(target.read_text(encoding='utf-8'),expected)
+
+    def test_reject_unissued_case_changed_duplicated_crossed_and_changed_after_plan(self):
+        a,b = self.txt_pair(0),self.txt_pair(1)
+        result = self.p/'edited.txt'
+        at,bt = self.token(a[0]),self.token(b[0])
+        for data in (bt,at+' '+at,at.lower(),at[:-3],at+'X','prefix_'+at,at+' '+bt,at+' z priv2 garbage',
+                     at+' '+at.split('_')[1],at+' '+at.replace('ZPRIV2','ＺＰＲＩＶ２'),'No tags'):
+            with self.subTest(case_id=len(data)):
+                result.write_text(data,encoding='utf-8')
+                self.call('plan-result',result,'--pair',*a,ok=False)
+        result.write_text(at,encoding='utf-8')
+        self.call('plan-result',result,'--pair',a[0],b[1],ok=False)
+        self.call('plan-result',result,'--pair',*a,'--pair',*a,ok=False)
+        plan = self.call('plan-result',result,'--pair',*a)
+        result.write_text(at+' changed',encoding='utf-8')
+        dest = self.p/'out.txt'
+        self.call('restore-result',result,'--pair',*a,'--approval-digest',plan['approval_digest'],
+                  '--confirm-local-restore','--output',dest,ok=False)
+        self.assertFalse(dest.exists())
+        # Flip authenticated ciphertext while retaining its local permissions.
+        body = bytearray(a[1].read_bytes())
+        body[-2] ^= 1
+        a[1].write_bytes(body)
+        self.call('plan-result',result,'--pair',*a,ok=False)
+
+    def workbook_pair(self, name, value):
+        source = self.p/(name+'.xlsx')
+        w = Workbook()
+        w.active.append(['계좌번호', '상태'])
+        cell = w.active.cell(2,1,value)
+        cell.data_type = 's'
+        w.active.cell(2,2,'합성 안내')
+        w.save(source)
+        a = self.mask(source,name)
+        book = load_workbook(a[0])
+        try:
+            return a, book.active['A2'].value
+        finally:
+            book.close()
+
+    def test_edited_xlsx_two_maps_new_layout_and_literal_formula_value(self):
+        a,at = self.workbook_pair('book-a','='+SYNTHETIC[2]+'()')
+        b,bt = self.workbook_pair('book-b',SYNTHETIC[1])
+        file = self.p/'combined.xlsx'
+        w = Workbook()
+        s=w.active
+        s.title='Combined'
+        s.append(['Sequence','Customer value','Public'])
+        s.append([2,bt,'keep'])
+        s.append([1,at,1234])
+        w.create_sheet('Ordinary').append([True,'No placeholders'])
+        w.save(file)
+        plan = self.call('plan-result',file,'--pair',*a,'--pair',*b)
+        self.assertEqual((plan['input_pairs'],plan['matched_tokens'],plan['omitted_tokens']),(2,2,0))
+        output = self.p/'reviewed.xlsx'
+        self.call('restore-result',file,'--pair',*a,'--pair',*b,'--approval-digest',
+                  plan['approval_digest'],'--confirm-local-restore','--output',output)
+        book = load_workbook(output, data_only=False)
+        try:
+            self.assertEqual(book.sheetnames,['Combined','Ordinary'])
+            self.assertEqual([c.value for c in book['Combined'][2]],[2,SYNTHETIC[1],'keep'])
+            self.assertEqual([c.value for c in book['Combined'][3]],[1,'='+SYNTHETIC[2]+'()',1234])
+            self.assertEqual(book['Combined']['B3'].data_type,'s')
+            self.assertEqual(book['Ordinary']['A1'].value,True)
+        finally:
+            book.close()
+
+    def test_unsafe_xlsx_result_refused(self):
+        pair,token = self.workbook_pair('source',SYNTHETIC[0])
+        path = self.p/'potential.xlsx'
+        for kind in ('formula','hidden_row','hidden_col','hidden_sheet','link','merge'):
+            with self.subTest(kind=kind):
+                w = Workbook()
+                w.active['B2'] = token
+                if kind=='formula':
+                    w.active['B1'] = '=1+1'
+                elif kind=='hidden_row':
+                    w.active.row_dimensions[2].hidden = True
+                elif kind=='hidden_col':
+                    w.active.column_dimensions['B'].hidden = True
+                elif kind=='hidden_sheet':
+                    w.create_sheet('Hidden').sheet_state = 'hidden'
+                elif kind=='link':
+                    w.active['B2'].hyperlink = 'https://example.invalid/'
+                else:
+                    w.active.merge_cells('B2:B3')
+                w.save(path)
+                self.call('plan-result',path,'--pair',*pair,ok=False)
+
+
+if __name__ == '__main__':
+    unittest.main()
