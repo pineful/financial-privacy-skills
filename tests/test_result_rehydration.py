@@ -131,6 +131,33 @@ class ResultCLI(unittest.TestCase):
         finally:
             book.close()
 
+    def test_pair_checker_verifies_ciphertext_and_slots_without_writing(self):
+        a,b = self.txt_pair(0),self.txt_pair(1)
+        csv_pair = self.source('synthetic','계좌번호,상태\n'+SYNTHETIC[0]+',접수\n','.csv')
+        book_pair,_,_ = self.workbook_pair('verified',SYNTHETIC[1])
+        before=set(self.p.rglob('*'))
+        fingerprints=[]
+        for pair, edited in ((a,'PAIR_ELIGIBLE'),(book_pair,'PAIR_ELIGIBLE'),
+                             (csv_pair,'UNSUPPORTED_FORMAT')):
+            checked = self.call('check-pair',*pair)
+            self.assertEqual(checked['state'],'PAIR_VERIFIED_LOCAL')
+            self.assertEqual(checked['edited_result'],edited)
+            self.assertTrue(checked['exact_original_verified'])
+            self.assertTrue(checked['approval_required_for_restore'])
+            self.assertGreater(checked['issued_tokens'],0)
+            self.assertRegex(checked['local_pair_fingerprint'],r'^[0-9a-f]{64}$')
+            fingerprints.append(checked['local_pair_fingerprint'])
+        self.assertEqual(len(set(fingerprints)),3)
+        self.assertEqual(self.call('check-pair',*a)['local_pair_fingerprint'],fingerprints[0])
+        self.call('check-pair',a[0],b[1],ok=False)
+        self.assertEqual(set(self.p.rglob('*')),before)
+        a[0].write_text(a[0].read_text(encoding='utf-8')+'changed',encoding='utf-8')
+        self.call('check-pair',*a,ok=False)
+        damaged=bytearray(b[1].read_bytes())
+        damaged[-2] ^= 1
+        b[1].write_bytes(damaged)
+        self.call('check-pair',*b,ok=False)
+
     def test_edited_xlsx_two_maps_new_layout_and_literal_formula_value(self):
         a,at,ar = self.workbook_pair('book-a','='+SYNTHETIC[2]+'()')
         b,bt,br = self.workbook_pair('book-b',SYNTHETIC[1])

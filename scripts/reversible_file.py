@@ -421,15 +421,76 @@ def decrypt_map_bytes(sealed):
     return crypto('age',['--decrypt','--identity',str(key_path)],sealed)
 
 
+def decode_receipt(plain):
+    def unique(pairs):
+        out = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError('duplicate receipt fields')
+            out[key] = value
+        return out
+    return json.loads(plain,object_pairs_hook=unique)
+
+
 def restore(masked_path,mapping,output,confirmed):
     if not confirmed:raise ValueError('explicit local restore required')
-    sealed=read_regular(mapping,MAX_ARTIFACT)
-    want=json.loads(decrypt_map_bytes(sealed))
+    sealed=read_regular(mapping,MAX_ARTIFACT,private=True)
+    want=decode_receipt(decrypt_map_bytes(sealed))
     raw=restore_bytes(read_regular(masked_path,MAX_ARTIFACT),want)
     # Do not give the original a misleading extension. Filename equality is not required.
     if output.suffix.lower()!=want['suffix']:raise ValueError('restore extension differs')
     write_new(output,raw)
     return {'state':'RESTORED_LOCAL','restored_spans':len(want['slots'])}
+
+def check_pair(masked_path, mapping):
+    """Check the sealed pair locally without showing data or writing an original."""
+    kind = masked_path.suffix.lower()
+    if kind not in SUFFIXES | {'.xlsx'}:
+        raise ValueError('unsupported pair format')
+    masked = read_regular(masked_path, MAX_ARTIFACT)
+    sealed = read_regular(mapping, MAX_ARTIFACT, private=True)
+    plain = decrypt_map_bytes(sealed)
+    receipt = decode_receipt(plain)
+    if not isinstance(receipt,dict) or receipt.get('suffix') != kind:
+        raise ValueError('paired format mismatch')
+    restore_bytes(masked, receipt)  # Independently checks the original hash in memory.
+    paired_slots = len(receipt['slots'])
+    if kind == '.xlsx':
+        # Verify all issued workbook placeholders, not only the archived original.
+        from result_rehydration import inspect_values_book, visible_cells, substitute
+        book = inspect_values_book(masked)
+        try:
+            known = {entry['token']:entry['original'] for entry in receipt['slots']}
+            seen = set()
+            for _, cell in visible_cells(book):
+                if isinstance(cell.value, str):
+                    substitute(cell.value, known, seen)
+            if seen != known.keys():
+                raise ValueError('paired workbook token manifest mismatch')
+        finally:
+            book.close()
+    edited = 'UNSUPPORTED_FORMAT'
+    if kind in {'.txt','.xlsx'}:
+        import result_rehydration
+        def selected(path, limit, private=False):
+            data = masked if path == masked_path else sealed if path == mapping else None
+            if data is None or len(data)>limit:
+                raise ValueError('pair limits')
+            return data
+        # Assess edited-result support with the same already verified bytes.
+        try:
+            result_rehydration.pairs_to_slots([(masked_path,mapping)],kind,
+                SimpleNamespace(read_regular=selected,decrypt_map_bytes=lambda _:plain))
+        except ValueError:
+            edited = 'BLOCKED_FOR_EDITED_RESULT'
+        else:
+            edited = 'PAIR_ELIGIBLE'
+    fingerprint = digest(b'financial-privacy-pair-v1\0' + bytes.fromhex(digest(masked))
+                         + bytes.fromhex(digest(sealed)))
+    return {'state':'PAIR_VERIFIED_LOCAL','issued_tokens':paired_slots,
+            'local_pair_fingerprint':fingerprint,
+            'exact_original_verified':True,'edited_result':edited,
+            'approval_required_for_restore':True}
 
 def main():
     p=SafeArguments(description=__doc__)
@@ -440,6 +501,7 @@ def main():
     m=modes.add_parser('mask');m.add_argument('source',type=Path);m.add_argument('--output-dir',type=Path,required=True)
     m.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
     m.add_argument('--local-context-spans',type=Path)
+    c=modes.add_parser('check-pair');c.add_argument('masked',type=Path);c.add_argument('mapping',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
     entry = modes.add_parser('prepare-result-xlsx')
@@ -461,6 +523,7 @@ def main():
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans)
+        elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
         elif a.cmd=='prepare-result-xlsx':
             import result_rehydration

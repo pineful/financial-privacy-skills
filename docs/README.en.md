@@ -8,6 +8,8 @@ Keep merge, sort and extraction local. For an approved external step, prepare on
 
 > **Manually review the exact file before any external transfer.** Masking is best-effort. Sensitive information can remain in visible content, filenames, attachments, images, hidden data, or logs. Neither a passing test nor finding zero candidates proves safety, compliance, or authorization. To the extent permitted by law, the software is provided as is, without warranty, and the providers are not responsible for use, omissions, or resulting damages. Never put real customer information into the synthetic demos.
 
+Check the encrypted map before restoring: `python scripts/reversible_file.py check-pair MASKED MAPPING`. Prints only readiness/counts, never original data.
+
 ## Reversible masking on your own computer
 
 The local CLI writes two separate artifacts: a **masked copy for review** and an **encrypted recovery file** (`mapping.age`). It does not call an AI API or upload files. Keep the original, private key, encrypted recovery file, and restored output out of cloud chat, logs, synchronization folders, and workspaces accessible to a hosted agent. The masked copy is a local review artifact; the supported optional outbound payload is the separately generated minimal projection. The CLI assumes a trusted, uncompromised PC and OS; it does not detect malware, protect against memory disclosure, verify sync settings, or enforce OS-level network blocking by default.

@@ -202,7 +202,7 @@ def prepare_xlsx(masked, output, reversible):
 
 
 def pairs_to_slots(pairs, limit, reversible):
-    from reversible_file import HEX, MAX_ARTIFACT, MAX_SOURCE, RECEIPT, XLSX_RECEIPT
+    from reversible_file import HEX, MAX_ARTIFACT, MAX_SOURCE, RECEIPT, XLSX_RECEIPT, decode_receipt
     if not 0 < len(pairs) <= MAX_PAIRS:
         raise ValueError('pair count')
     slots, jobs, exact_pairs = {}, set(), []
@@ -217,7 +217,7 @@ def pairs_to_slots(pairs, limit, reversible):
         total += len(masked) + len(sealed)
         if total > MAX_TOTAL_PAIR_BYTES or not sealed.startswith(b'age-encryption.org/v1\n'):
             raise ValueError('encrypted pair bounds')
-        receipt = json.loads(reversible.decrypt_map_bytes(sealed))
+        receipt = decode_receipt(reversible.decrypt_map_bytes(sealed))
         if not isinstance(receipt, dict):
             raise ValueError('invalid map')
         fields = {'format','job','suffix','masked_sha256','original_sha256','slots'}

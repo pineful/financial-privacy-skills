@@ -109,6 +109,10 @@ def run(directory, *, now=time.monotonic, seconds=30, cap=1000, receiver=None):
         if now() >= deadline:
             log('not_started_deadline')
             continue
+        # An interruption after this immutable receipt is an unknown outcome.
+        write_new(directory/f'attempt-{n:04}.json',json.dumps({
+            'case':n,'state':'mock_attempt_started','bytes':len(raw),'sha256':sha(raw)
+        }).encode())
         try:
             outcome = receiver(raw,canary)
         except TimeoutError:
@@ -140,7 +144,7 @@ if __name__ == '__main__':
         actual = run(directory)
         expected = {'mock_received':700,'blocked_before_receiver':300,
                     'model_result_blocked':75,'model_result_validated':25}
-        if actual != expected or len(list(directory.glob('case-*.json'))) != 1000:
+        if actual != expected or len(list(directory.glob('case-*.json'))) != 1000 or len(list(directory.glob('attempt-*.json'))) != 700:
             raise SystemExit(f'gate failed: {dict(actual)}')
         print(json.dumps(actual,sort_keys=True))
     with tempfile.TemporaryDirectory() as tmp:
@@ -150,6 +154,6 @@ if __name__ == '__main__':
             raise TimeoutError
         directory = Path(tmp).resolve()
         result = run(directory,now=lambda:ticks[0],seconds=2,cap=4,receiver=sim_timeout)
-        if result != {'mock_timeout':1,'not_started_deadline':3}:
+        if result != {'mock_timeout':1,'not_started_deadline':3} or len(list(directory.glob('attempt-*.json'))) != 1:
             raise SystemExit(f'deadline gate failed: {dict(result)}')
         print(json.dumps(result,sort_keys=True))
