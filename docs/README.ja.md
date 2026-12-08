@@ -52,6 +52,7 @@ python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-
 ## クラウドで編集した結果のトークンをローカルで復元
 
 [ローカル処理ガイド](cloud-result-local-restore.ko.md) に従い、人が確認したマスキング済みコピーだけを送ります。`plan-result` と `restore-result` は、編集済みファイルをローカルで発行したマスキング済みファイル・暗号化対応表の組と照合し、既知のトークンだけを手元で復元します。従来の `restore` は元ファイルの完全復元用です。列名で Excel を単純結合するだけの場合はローカル結合ツールを使用します。[Codex・Claude Code・Gemini CLI のローカル設定](local-vendor-adapters.md) に Web チャットは含まれません。
+XLSX では、送信前にローカルのマスキング済みファイルに `prepare-result-xlsx` を実行します。結果では発行した行 ID と元の見出しを維持してください。行・列の並べ替えは可能です。対応表と秘密鍵は送信しません。
 
 ## 合成デモと Codex の役割
 

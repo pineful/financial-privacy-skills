@@ -115,22 +115,24 @@ class ResultCLI(unittest.TestCase):
         w.active.cell(2,2,'합성 안내')
         w.save(source)
         a = self.mask(source,name)
-        book = load_workbook(a[0])
+        delivery = self.p/f'{name}-delivery.xlsx'
+        self.call('prepare-result-xlsx',a[0],'--output',delivery)
+        book = load_workbook(delivery)
         try:
-            return a, book.active['A2'].value
+            return a, book.active['A2'].value, book.active['C2'].value
         finally:
             book.close()
 
     def test_edited_xlsx_two_maps_new_layout_and_literal_formula_value(self):
-        a,at = self.workbook_pair('book-a','='+SYNTHETIC[2]+'()')
-        b,bt = self.workbook_pair('book-b',SYNTHETIC[1])
+        a,at,ar = self.workbook_pair('book-a','='+SYNTHETIC[2]+'()')
+        b,bt,br = self.workbook_pair('book-b',SYNTHETIC[1])
         file = self.p/'combined.xlsx'
         w = Workbook()
         s=w.active
         s.title='Combined'
-        s.append(['Sequence','Customer value','Public'])
-        s.append([2,bt,'keep'])
-        s.append([1,at,1234])
+        s.append(['Sequence','계좌번호','__FP_ROW_ID__','Public'])
+        s.append([2,bt,br,'keep'])
+        s.append([1,at,ar,1234])
         w.create_sheet('Ordinary').append([True,'No placeholders'])
         w.save(file)
         plan = self.call('plan-result',file,'--pair',*a,'--pair',*b)
@@ -148,15 +150,45 @@ class ResultCLI(unittest.TestCase):
         finally:
             book.close()
 
+    def test_refuses_valid_same_map_row_swap_or_move_to_other_field(self):
+        source = self.p/'two-rows.xlsx'
+        w = Workbook()
+        w.active.append(['계좌번호','상태'])
+        w.active.append([SYNTHETIC[0],'A'])
+        w.active.append([SYNTHETIC[1],'B'])
+        w.save(source)
+        pair = self.mask(source,'same-map')
+        delivery = self.p/'outbound.xlsx'
+        self.call('prepare-result-xlsx',pair[0],'--output',delivery)
+        result = self.p/'candidate.xlsx'
+        for change in ('swap','field','no-row-id','duplicate-row-id','rename-field'):
+            w=load_workbook(delivery)
+            sh=w.active
+            if change=='swap':
+                sh['A2'].value,sh['A3'].value=sh['A3'].value,sh['A2'].value
+            elif change=='field':
+                sh['A2'].value,sh['B2'].value=sh['B2'].value,sh['A2'].value
+            elif change=='no-row-id':
+                sh.delete_cols(3)
+            elif change=='duplicate-row-id':
+                sh['C3'].value=sh['C2'].value
+            elif change=='rename-field':
+                sh['A1'].value='고객번호'
+            w.save(result)
+            w.close()
+            self.call('plan-result',result,'--pair',*pair,ok=False)
+        self.assertEqual(self.call('plan-result',delivery,'--pair',*pair)['matched_tokens'],2)
+
     def test_unsafe_xlsx_result_refused(self):
-        pair,token = self.workbook_pair('source',SYNTHETIC[0])
+        pair,token,handle = self.workbook_pair('source',SYNTHETIC[0])
         path = self.p/'potential.xlsx'
         for kind in ('formula','hidden_row','hidden_col','hidden_sheet','link','merge'):
             with self.subTest(kind=kind):
                 w = Workbook()
-                w.active['B2'] = token
+                w.active.append(['상태','계좌번호','__FP_ROW_ID__'])
+                w.active.append(['합성',token,handle])
                 if kind=='formula':
-                    w.active['B1'] = '=1+1'
+                    w.active['A2'] = '=1+1'
                 elif kind=='hidden_row':
                     w.active.row_dimensions[2].hidden = True
                 elif kind=='hidden_col':

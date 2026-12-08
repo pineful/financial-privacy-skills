@@ -14,12 +14,15 @@ python scripts/merge_xlsx_local.py ABSOLUTE_INPUT_FOLDER --output ABSOLUTE_NEW_X
 
 ## 모델의 편집이 실제로 필요할 때
 
-1. [로컬 키 설치](reversible-files.ko.md) 및 형식 제한을 확인합니다. 입력 파일 A와 B를 **각자 다른 새 폴더**에 가립니다. 각 가린 사본과 정확히 짝이 맞는 암호화 대조표는 로컬에 함께 보존합니다. 각 원본 데이터에 대한 마스킹이 충분한지는 사람이 판단합니다. 이 복원 경로는 동일 확장자의 UTF-8 TXT 또는 보이는 값만 있는 단순 XLSX를 최대 16쌍 지원합니다. XLSX 서식은 복사하지 않고, 가려졌던 셀 값은 안전한 텍스트로 되돌립니다.
-2. 별도 승인을 받아 **검토한 가린 사본만** 모델로 보냅니다. 예: “이 두 표를 열 이름으로 맞춰 합쳐줘. `ZPRIV2_`로 시작하는 대체 토큰은 글자 하나도 바꾸지 말고 원래 대응 행·열에 그대로 두며 새 토큰을 만들지 마.” 클라우드 측 모델은 원래 값을 알 필요가 없습니다.
-3. 결과를 로컬 폴더에 내려받아 확인합니다. 새 파일의 지원 형식과 복원될 위치가 목적과 맞는지 확인합니다. 로컬 프로그램은 원래 메모나 통합문서를 통째로 덮어씌우는 대신, 새 결과의 알려진 토큰만 되돌립니다. 원래 맵과 짝이 아닌 가린 사본, 검증되지 않은 토큰, 중복 토큰, 또는 승인 후 변경된 파일은 보류합니다. 모델이 일부 토큰을 통째로 빼면 없는 값을 만들어 복원하지 않습니다. 맞는 토큰을 다른 행이나 열로 옮긴 것까지 자동으로 알 수는 없으므로, 원래 의미와 배치는 사람이 대조해야 합니다.
+1. [로컬 키 설치](reversible-files.ko.md) 및 형식 제한을 확인합니다. 입력 파일 A와 B를 **각자 다른 새 폴더**에 가립니다. 각 가린 사본과 정확히 짝이 맞는 암호화 대조표는 로컬에 함께 보존합니다. 각 원본 데이터에 대한 마스킹이 충분한지는 사람이 판단합니다. 이 복원 경로는 동일 확장자의 UTF-8 TXT 또는 첫 행에 고유한 머리글이 있는 단순 XLSX를 최대 16쌍 지원합니다. XLSX 서식은 복사하지 않고, 가려졌던 셀 값은 안전한 텍스트로 되돌립니다.
+2. XLSX라면 최초 발급한 가린 사본에 `prepare-result-xlsx`로 무작위처럼 보이는 행 식별자 열을 붙인 **별도 검토본**을 만듭니다. 원본과 최초 가린 사본은 변경하지 않습니다. 두 파일이면 내보내기 검토본도 각각 만듭니다. TXT는 행 식별자를 붙이지 않습니다. 별도 승인을 받아 검토한 사본만 모델로 보냅니다. 예: “표를 열 이름으로 맞춰 합쳐줘. 헤더 이름은 유지하고, 행 순서를 바꿀 때는 `__FP_ROW_ID__`와 나머지 값을 함께 옮겨줘. `ZPRIV2_` 토큰이나 행 식별자는 바꾸거나 새로 만들지 마.” 모델은 원래 값을 알 필요가 없습니다.
+3. 결과를 로컬 폴더에 내려받아 확인합니다. 새 파일의 지원 형식과 복원될 위치가 목적과 맞는지 확인합니다. 로컬 프로그램은 원래 메모나 통합문서를 통째로 덮어씌우는 대신, 새 결과의 알려진 토큰만 되돌립니다. 원래 맵과 짝이 아닌 가린 사본, 검증되지 않은 토큰, 중복 토큰, 또는 승인 후 변경된 파일은 보류합니다. 모델이 일부 토큰을 통째로 빼면 없는 값을 만들어 복원하지 않습니다. XLSX에서 유효한 토큰이어도 기존 행 식별자와 머리글이 맞지 않으면 중단합니다. 행·열 순서만 바꾸는 것은 허용하며 복원본에는 식별자 열을 남기지 않습니다. 이 검사는 토큰과 식별자가 함께 옮겨지거나 다른 업무 값이 바뀐 경우의 의미까지 검증하지는 못합니다. TXT 역시 위치 고정이 없으므로 두 경우 모두 사람이 최종 내용을 비교해야 합니다.
 4. 로컬 터미널에서 `plan-result`를 실행하고 상태·누락 개수와 가린 결과의 배치를 직접 검토합니다. `--pair`는 각각 **로컬에서 최초 발급한** 가린 사본과 암호화 대조표입니다. 모델이 반환한 파일이나 대조표를 신뢰된 짝으로 등록하지 않습니다.
 
 ```sh
+python scripts/reversible_file.py prepare-result-xlsx A/masked.xlsx --output REVIEW-A.xlsx
+python scripts/reversible_file.py prepare-result-xlsx B/masked.xlsx --output REVIEW-B.xlsx
+# 검토와 별도 승인 뒤 REVIEW-A.xlsx와 REVIEW-B.xlsx만 전송.
 python scripts/reversible_file.py plan-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age
 python scripts/reversible_file.py restore-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age --approval-digest PLAN_DIGEST --output NEW_LOCAL_RESULT.xlsx --confirm-local-restore
 ```

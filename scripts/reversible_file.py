@@ -442,6 +442,9 @@ def main():
     m.add_argument('--local-context-spans',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
+    entry = modes.add_parser('prepare-result-xlsx')
+    entry.add_argument('masked',type=Path)
+    entry.add_argument('--output',type=Path,required=True)
     for action in ('plan-result','restore-result'):
         entry = modes.add_parser(action)
         entry.add_argument('result',type=Path)
@@ -459,6 +462,9 @@ def main():
         if a.cmd=='setup-local-keys':ans=setup()
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
+        elif a.cmd=='prepare-result-xlsx':
+            import result_rehydration
+            ans=result_rehydration.prepare_xlsx(a.masked,a.output,SimpleNamespace(read_regular=read_regular,write_new=write_new))
         else:
             import result_rehydration
             ans=result_rehydration.run(a.result,a.pair,SimpleNamespace(read_regular=read_regular,
