@@ -1,0 +1,144 @@
+"""Local Korean text redaction draft; results are never a transfer approval."""
+import argparse
+import hashlib
+import json
+import re
+import sys
+from collections import Counter
+from datetime import date
+from pathlib import Path
+from ocr_ja import offline
+
+MAX_BYTES=500_000
+PHONE_PREFIX=r'(?:010|011|016|017|018|019)'
+K_DIGITS='공영일이삼사오육칠팔구'
+KD={**dict(zip('공일이삼사오육칠팔구','0123456789')),'영':'0'}
+HONORIFICS='과장|차장|부장|팀장|실장|지점장|대리|사원|본부장|대표|이사|회장|상무|전무'
+SURNAMES='남궁|황보|제갈|선우|독고|서문|사공|[김이박최정강조윤장임한오서신권황안송유홍전고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용봉]'
+NOT_PERSON={'고객','해당','상담','상담고객','직원','팀원','사업자','담당자','관리자',
+            '참석자','신청자','팀장','과장','대리','대상자','신청인','본인','문서','자료',
+            '파일','시스템','업체','당사','우리','신한','은행','그분','손님','모두','다리'}
+PERSON_ACTION=r'(?:왔(?:다|습니다|어요)|방문했(?:다|습니다|어요)|전화했(?:다|습니다|어요)|참석했(?:다|습니다|어요)|신청했(?:다|습니다|어요)|서명했(?:다|습니다|어요)|내방했(?:다|습니다|어요))'
+CONTEXT_NAME=re.compile(r'(?<![가-힣])(?P<name>[가-힣]{2,4}?)(?:이가|이는|이도|가|는|도)\s+(?:(?:직접|오늘|어제|먼저)\s+){0,2}'+PERSON_ACTION+r'(?![가-힣])')
+TITLE=re.compile(r'(?<![가-힣])(?:'+SURNAMES+r')[ \t]+(?:'+HONORIFICS+r')(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|에게|을|를)(?:\b|[^가-힣]))')
+PHONE=re.compile(r'(?<![0-9])'+PHONE_PREFIX+r'[- .]?\d{4}[- .]?\d{4}(?!\d)')
+SPOKEN=re.compile(r'(?<![가-힣0-9])['+K_DIGITS+r'](?:[ \t\-]*['+K_DIGITS+r']){10}(?![ \t\-]*['+K_DIGITS+r']|[가-힣0-9])')
+ACCOUNT=re.compile(r'(?<!\d)(?:\d{3}|\d{4})\s*[-‐–]\s*\d{3}\s*[-‐–]\s*\d{6}(?!\d)')
+DOB=re.compile(r'(?<!\d)(?P<y>(?:19|20)\d{2})(?:년\s*|\s*[./-]\s*)(?P<m>\d{1,2})(?:월\s*|\s*[./-]\s*)(?P<d>\d{1,2})(?:일)?(?!\d)')
+DOB_SHORT=re.compile(r'(?<!\d)(\d{6}|\d{8})(?!\d)')
+DOB_HINT=re.compile(r'생년월일|출생(?:일|일자)?|생일|태어[난났]|DOB|date of birth',re.I)
+MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
+KIND={'PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','UPSTREAM_PII'}
+
+def valid_date(y,m,d):
+    try:date(int(y),int(m),int(d));return True
+    except ValueError:return False
+
+def local_candidates(text):
+    hits=[]
+    def add(m,kind,span=0):
+        a,b=m.span(span);hits.append((a,b,kind))
+    for m in TITLE.finditer(text):add(m,'PERSON_TITLE')
+    for m in CONTEXT_NAME.finditer(text):
+        n=m['name']
+        if n not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
+    for m in PHONE.finditer(text):add(m,'PHONE')
+    for m in SPOKEN.finditer(text):
+        digits=''.join(KD[c] for c in m[0] if c in KD)
+        if re.fullmatch(PHONE_PREFIX+r'\d{8}',digits):add(m,'PHONE')
+    for m in ACCOUNT.finditer(text):add(m,'ACCOUNT_CANDIDATE')
+    for m in MAIL.finditer(text):add(m,'EMAIL')
+    for m in DOB.finditer(text):
+        y,mo,d=m['y'],m['m'],m['d']
+        # An unlabeled ordinary date is not masked. A context-person in the same
+        # short sentence and a calendar-valid date gets a higher-recall candidate.
+        nearby=text[max(0,m.start()-36):min(len(text),m.end()+16)]
+        if not valid_date(y,mo,d):continue
+        if DOB_HINT.search(nearby):add(m,'BIRTH_DATE')
+        elif any(k.startswith('PERSON_') and 0<=m.start()-b<=16 and not re.search(r'[\n.!?]',text[b:m.start()]) for a,b,k in hits):
+            add(m,'DATE_CANDIDATE')
+    for m in DOB_SHORT.finditer(text):
+        if not DOB_HINT.search(text[max(0,m.start()-24):m.start()]):continue
+        v=m[0]
+        y=v[:-4] if len(v)==8 else '19'+v[:2]
+        if valid_date(y,v[-4:-2],v[-2:]):add(m,'BIRTH_DATE')
+    return sorted(set(hits))
+
+def imported_candidates(text,data):
+    # Output from an independently configured local detector. Exact byte-level
+    # source hash plus Unicode code-point offsets. Input is never sent to a detector.
+    if not isinstance(data,dict) or set(data)!={'source_sha256','spans'} or data['source_sha256']!=hashlib.sha256(text.encode('utf-8')).hexdigest():
+        raise ValueError('context evidence mismatch')
+    if not isinstance(data['spans'],list) or len(data['spans'])>10000:raise ValueError('context evidence limit')
+    out=[]
+    for s in data['spans']:
+        if not isinstance(s,dict) or set(s)!={'start','end','kind'}:raise ValueError('context evidence keys')
+        a,b,k=s['start'],s['end'],s['kind']
+        if type(a) is not int or type(b) is not int or not 0<=a<b<=len(text) or not isinstance(k,str) or k not in KIND:
+            raise ValueError('context evidence span')
+        out.append((a,b,k))
+    return out
+
+def masking_tape_rules(text,guard):
+    # The supported adapter is pinned to the default no-model detector set and
+    # gets no access to any sockets (Linux guard was installed before importing).
+    if guard!='linux_no_new_sockets':raise ValueError('optional detector needs network isolation')
+    from maskingtape import Pipeline, __version__
+    if __version__!='0.4.1':raise ValueError('unverified detector release')
+    rules=Pipeline()
+    if any(getattr(d,'calls_model',True) for d in rules.detectors):
+        raise ValueError('unexpected model-based detector')
+    mapping={'phone':'PHONE','account':'ACCOUNT_CANDIDATE','name':'PERSON_CONTEXT',
+             'birthdate':'BIRTH_DATE','birth_date':'BIRTH_DATE','email':'EMAIL'}
+    hits=[]
+    for r in rules.scan(text):
+        if type(r.start) is not int or type(r.end) is not int or not 0<=r.start<r.end<=len(text) or text[r.start:r.end]!=r.text:
+            raise ValueError('unverified upstream offsets')
+        hits.append((r.start,r.end,mapping.get(r.kind,'UPSTREAM_PII')))
+    return hits
+
+def redact(text,hits):
+    merged=[]
+    for a,b,k in sorted(set(hits)):
+        if merged and a<merged[-1][1]:
+            merged[-1][1]=max(merged[-1][1],b);merged[-1][2].add(k)
+        else:merged.append([a,b,{k}])
+    out=[]; pos=0
+    for a,b,k in merged:
+        out.extend([text[pos:a],'[가림:'+','.join(sorted(k))+']']);pos=b
+    out.append(text[pos:])
+    return ''.join(out),dict(sorted(Counter(k for _,_,k in set(hits)).items()))
+
+def bounded_bytes(path):
+    if not path.is_file():raise ValueError('local source required')
+    with path.open('rb') as h:
+        b=h.read(MAX_BYTES+1)
+    if len(b)>MAX_BYTES:raise ValueError('file too large')
+    return b
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('source',type=Path)
+    p.add_argument('--preview',type=Path,help='optional NEW local UTF-8 text file; never uploaded')
+    p.add_argument('--local-context-spans',type=Path,help='optional vetted offline detector offsets; never self-executes a detector')
+    p.add_argument('--maskingtape-rules',action='store_true',help='optional vetted MaskingTape 0.4.1, local no-model rules on Linux')
+    a=p.parse_args()
+    try:
+        guard=offline()
+        if a.source.suffix.lower()!='.txt':raise ValueError('explicit UTF-8 text only')
+        source=bounded_bytes(a.source); text=source.decode('utf-8')
+        if not text.strip() or '\x00' in text:raise ValueError('invalid UTF-8 text')
+        hits=local_candidates(text)
+        if a.maskingtape_rules: hits+=masking_tape_rules(text,guard)
+        if a.local_context_spans: hits+=imported_candidates(text,json.loads(bounded_bytes(a.local_context_spans)))
+        rendered,counts=redact(text,hits)
+        # Zero hits still require manual review: make no share-looking copy.
+        if a.preview and counts:
+            if a.preview.suffix.lower()!='.txt' or a.preview.resolve()==a.source.resolve():raise ValueError('new local text file required')
+            with a.preview.open('xb') as z:z.write(rendered.encode('utf-8'))
+        print(json.dumps({'state':'REVIEW_REQUIRED' if counts else 'NO_CANDIDATES_REVIEW_REQUIRED','counts':counts,'network_guard':guard}))
+    except Exception:
+        print('BLOCKED_REVIEW_REQUIRED: verify the local source or candidate file.',file=sys.stderr)
+        return 2
+    return 0
+if __name__=='__main__':sys.exit(main())

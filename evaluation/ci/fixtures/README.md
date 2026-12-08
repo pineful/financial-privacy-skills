@@ -1,0 +1,1 @@
+`QZHANFILENAME-1.hwp` is a generated test fixture, not a downloaded user document. `MakeFixture.java` generated this uncompressed HWP 5.x with hwplib 1.1.11. Its only body paragraphs are synthetic status, time, and a synthetic marker. CI creates distinct variants of this file without ever executing document macros or scripts.
