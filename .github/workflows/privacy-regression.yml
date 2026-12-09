@@ -139,3 +139,27 @@ jobs:
           LINUX_RESULT: ${{ needs.synthetic-privacy.result }}
           WINDOWS_RESULT: ${{ needs.windows-native.result }}
         run: test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success
+
+  publish-local-cli-v1-1-0:
+    name: Publish v1.1.0 after main verification
+    if: >-
+      ${{ github.event_name == 'push' &&
+          github.repository == 'pineful/financial-privacy-skills' &&
+          github.ref == 'refs/heads/main' &&
+          github.event.before == '15f78664758773d97d25c81fb2b3d76f597e74a4' }}
+    needs: required-result
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout verified source without retained credentials
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Publish the verified main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: '1'
+        run: bash evaluation/ci/publish_local_cli_v1_1_0.sh
