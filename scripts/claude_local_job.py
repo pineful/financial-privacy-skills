@@ -101,23 +101,83 @@ def consume(root,role,scope,job):
     marker.unlink()  # One consumer; the broker also atomically claims the actual job.
 
 
+PROBE_PHASES = (
+    "entered", "payload-decoded", "command-allowed",
+    "workspace-opened", "approval-checked", "ticket-issued",
+)
+PROBE_SECONDS = 180
+
+
+def probe_dir():
+    # Do not call cloud_config(): observations must not change the dispatch scope.
+    home = broker.protected(Path.home()/".financial-privacy-claude-cloud")
+    return broker.protected(home/"hook-probe")
+
+
+def probe_deadline(d):
+    raw = broker.read_regular(d/"armed-until",32,private=True)
+    end = int(raw)
+    if not 0 <= end-int(time.time()) <= PROBE_SECONDS:
+        raise ValueError("probe inactive")
+
+
+def probe_stage(phase):
+    if broker.WINDOWS or phase not in PROBE_PHASES:
+        return
+    try:
+        d = probe_dir()
+        probe_deadline(d)
+        broker.write_new(d/phase,b"1")
+    except (OSError,ValueError,TypeError):
+        # Diagnostics never change the outcome of the guarded operation.
+        pass
+
+
+def cloud_probe(action,base):
+    d = broker.protected(base/"hook-probe",create=action=="arm")
+    if action=="arm":
+        for name in ("armed-until", *PROBE_PHASES):
+            p=d/name
+            if not p.is_symlink():
+                p.unlink(missing_ok=True)
+            elif name=="armed-until":
+                raise ValueError("unexpected probe marker")
+        broker.write_new(d/"armed-until",str(int(time.time())+PROBE_SECONDS).encode("ascii"))
+        return {"state":"HOOK_PROBE_ARMED","seconds":PROBE_SECONDS}
+    probe_deadline(d)
+    phases=[]
+    for name in PROBE_PHASES:
+        try:
+            if broker.read_regular(d/name,1,private=True)==b"1":
+                phases.append(name)
+        except (OSError,ValueError):
+            continue
+    return {"state":"HOOK_PROBE_READ","phases":phases}
+
+
 def guard(role):
     phase='hook-validate'
+    probe_stage('entered')
     try:
         raw = sys.stdin.buffer.read(broker.MAX_MSG + 1)
         if len(raw)>broker.MAX_MSG:
             raise ValueError("invalid hook input")
         payload=json.loads(raw)
+        probe_stage("payload-decoded")
         if command_allowed(role,payload):
             _,scope,job=payload["tool_input"]["command"].rsplit(" ",3)[-3:]
+            probe_stage("command-allowed")
             phase='hook-scope'
             setup_scope(scope)
             phase='hook-ticket'
             root = broker.job_root()
+            probe_stage("workspace-opened")
             if scope == "cloud":
                 phase='hook-cloud-approval'
                 cloud_record(root,role,job)
+                probe_stage("approval-checked")
             permit(root,role,scope,job)
+            probe_stage("ticket-issued")
             return 0  # Keep Claude's normal permission checks; do not auto-approve.
     except (OSError,ValueError,TypeError,RuntimeError,AttributeError) as exc:
         broker.trace_failure(phase,exc)
@@ -217,6 +277,9 @@ def main():
     run.add_argument("role",choices=OPERATIONS)
     run.add_argument("scope",choices=SCOPES)
     run.add_argument("job")
+    probe=modes.add_parser("cloud-hook-probe")
+    probe.add_argument("probe_action",choices=("arm","status"))
+    probe.add_argument("--accept-cloud-storage",action="store_true")
     for name in ("cloud-setup","cloud-stage-mask","cloud-plan-result","cloud-stage-restore"):
         q = modes.add_parser(name)
         q.add_argument("--accept-cloud-storage",action="store_true")
@@ -265,7 +328,8 @@ def main():
                     answer["state"]="RESTORED_IN_CLOUD_WORKSPACE"
             print(json.dumps(answer,separators=(",",":")))
             return 2 if answer["state"]=="BLOCKED" else (3 if answer["state"]=="BUSY" else 0)
-        print(json.dumps(cloud_stage(a,base),separators=(",",":")))
+        answer = cloud_probe(a.probe_action,base) if a.action=="cloud-hook-probe" else cloud_stage(a,base)
+        print(json.dumps(answer,separators=(",",":")))
         return 0
     except Exception:
         print(json.dumps({"state":"BLOCKED",

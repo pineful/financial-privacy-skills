@@ -38,3 +38,13 @@ For Claude Code Cloud, first tell the user the file is already hosted, that the 
 Claude Code は専用サブエージェントから限定された Python コマンドを呼び出します。MCP の登録は不要です。信頼したローカルプロジェクトで Python と age 1.4 を準備し、ファイルを事前登録してから `/mask-financial-pii` にジョブ ID だけを渡します。復元は別途計画を確認・承認してから `/restore-financial-pii` で行います。フックが実行されない場合は処理を中止します。フックは OS の隔離機能ではありません。
 
 Cloud では原本がすでにクラウドにあり、鍵・暗号化対応表・復元結果も同じ VM 内に保持されます。VM が失効すると失われる可能性があります。明示的な同意を得てから上記手順の `--accept-cloud-storage` と `cloud JOB_ID` を使用してください。承認は VM 内のジョブ ID・処理種別・依頼データに紐付けます。旧版で登録した Cloud ジョブは再登録してください。端末の鍵やファイルを移送しません。認証済みの Claude Code と実際のホスト VM での動作は未検証です。
+
+## Claude Cloud 훅 진단 (합성 시험 전용)
+
+실제 문서 작업과 분리한 합성 전용 세션에서만 사용합니다. 인증된 Claude Cloud 세션과 VM 보관에 동의한 합성 작업을 준비합니다. 해당 VM에서 `python scripts/claude_local_job.py cloud-hook-probe arm --accept-cloud-storage`로 3분간 관찰을 켠 뒤, 도구 하나씩 실행하고 같은 명령의 `arm`을 `status`로 바꿔 결과를 확인합니다.
+
+- 단계가 비었다면 Python 훅 코드에 진입했다는 증거가 없습니다. 훅 미호출, 훅 프로세스 기동 실패, 관찰 경로 차이는 구분해서 확인합니다.
+- `entered` 이후에 멈추면 마지막 단계로 볼 때 입력 해석, 명령 형식, 작업 영역, 승인 기록 또는 실행표 쓰기 중 어디까지 도달했는지 알 수 있습니다.
+- `ticket-issued`는 실행표를 썼다는 뜻일 뿐입니다. 프로그램의 소비와 처리 완료는 별도의 상태 코드와 결과 존재를 확인합니다.
+
+관찰은 고정된 단계 이름만 기록합니다. 파일 경로, 명령 인자, 작업표 ID, 원문, 키, 오류 상세는 기록하지 않으며, 훅 실패 시 실행을 허용하지도 않습니다.

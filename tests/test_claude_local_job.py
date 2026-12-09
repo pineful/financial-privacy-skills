@@ -126,6 +126,7 @@ class ClaudeLauncher(unittest.TestCase):
         job=json.loads(r.stdout)['job_id']
         jobs=base/'financial-privacy'/'jobs'
         self.assertEqual(self.call_hook('mask','python scripts/claude_local_job.py run mask local '+job).returncode,2)
+        self.assertEqual(self.use('cloud-hook-probe','arm',flag).returncode,0)
         no_hook=self.use('run','mask','cloud',job)
         self.assertEqual(no_hook.returncode,2)
         self.assertEqual(json.loads(no_hook.stdout)['reason'],'dispatch-ticket')
@@ -133,6 +134,13 @@ class ClaudeLauncher(unittest.TestCase):
         r=self.dispatch('mask','cloud',job)
         self.assertEqual(r.returncode,0)
         self.assertEqual(json.loads(r.stdout)['storage'],'CLOUD_VM')
+        trace=self.use('cloud-hook-probe','status',flag)
+        self.assertEqual(json.loads(trace.stdout)['phases'],[
+            'entered','payload-decoded','command-allowed','workspace-opened',
+            'approval-checked','ticket-issued'])
+        self.assertNotIn(job,trace.stdout)
+        self.assertNotIn(str(base),trace.stdout)
+
         self.assertNotIn('MOCK-CLOUD',r.stdout+r.stderr)
         self.assertNotIn(str(base),r.stdout+r.stderr)
         pair=['--pair',jobs/job/'result'/'masked.txt',jobs/job/'result'/'mapping.age']
@@ -183,6 +191,33 @@ class ClaudeLauncher(unittest.TestCase):
         for job in (approved,unapproved):
             self.assertFalse((root/job/'claimed').exists())
             self.assertFalse((root/job/'result').exists())
+
+    @unittest.skipIf(WIN,'the diagnostic targets a disposable POSIX Cloud VM')
+    def test_opt_in_hook_trace_distinguishes_no_callback_from_rejected_callback(self):
+        flag='--accept-cloud-storage'
+        base=self.home/'.financial-privacy-claude-cloud'
+        base.mkdir(mode=0o700)
+        command='python scripts/claude_local_job.py run mask cloud '+'a'*32
+        def probe(action):
+            return self.use('cloud-hook-probe',action,flag)
+        self.assertEqual(self.call_hook('mask',command).returncode,2)
+        self.assertFalse((base/'hook-probe').exists())
+        self.assertEqual(self.use('cloud-hook-probe','arm').returncode,2)
+        self.assertEqual(probe('arm').returncode,0)
+        self.assertEqual(json.loads(probe('status').stdout)['phases'],[])
+        invalid=self.call_hook('mask','echo NEVER_LOG_THIS')
+        self.assertEqual(invalid.returncode,2)
+        self.assertEqual(json.loads(probe('status').stdout)['phases'],
+                         ['entered','payload-decoded'])
+        self.assertEqual(self.call_hook('mask',command).returncode,2)
+        out=probe('status').stdout
+        self.assertEqual(json.loads(out)['phases'],['entered','payload-decoded','command-allowed'])
+        self.assertNotIn('NEVER_LOG_THIS',out)
+        self.assertNotIn('a'*32,out)
+        self.assertEqual(probe('arm').returncode,0)
+        self.assertEqual(json.loads(probe('status').stdout)['phases'],[])
+        (base/'hook-probe'/'armed-until').write_text('0',encoding='ascii')
+        self.assertEqual(probe('status').returncode,2)
 
     def test_four_process_slots_not_per_broker(self):
         self.need_age()
