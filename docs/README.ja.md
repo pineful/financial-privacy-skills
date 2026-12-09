@@ -94,3 +94,5 @@ python scripts/audio_auto.py SOURCE.wav PREVIEW.wav --model-dir LOCAL_MODEL_DIRE
 
 ### 住所の例外設定（ローカル専用）
 1 行 1 項目の UTF-8 TXT のみ、`--address-policy mask`（既定）、`keep`（所在地を維持）、`dong`（韓国の住所に明記された洞まで残し、判定できない場合は住所全体をマスク）を選べます。確認用ファイルだけに適用し、外部送信の範囲は変わりません。ベンダーアプリの自然文による自動選択は未検証です。
+
+[Claude Code の MCP 不要の実験的な設定（ローカル端末／明示承認済みの Cloud VM）](claude-direct.md)。

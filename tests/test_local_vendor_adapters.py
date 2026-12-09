@@ -28,15 +28,20 @@ class TestLocalVendorAdapters(unittest.TestCase):
                     self.assertIn(f"name: {agent}\n", af)
                     self.assertIn(f"name: {skill}\n", sf)
                     self.assertNotRegex(sf, r"(?m)^(allowed-tools|hooks):")
-                    self.assertNotRegex(af, r"(?m)^(mcpServers|hooks|permissionMode):")
                     if vendor == "claude":
                         self.assertIn(f"agent: {agent}\n", sf)
                         self.assertIn("context: fork\n", sf)
                         self.assertIn("background: true", sf)
                         self.assertIn("omitClaudeMd: true", af)
-                        self.assertEqual(re.search(r"^tools: (.*)$", af, re.M)[1],
-                                         f"mcp__financial-privacy-local__{operation}_job")
+                        self.assertEqual(re.search(r"^tools: (.*)$", af, re.M)[1],"Bash")
+                        self.assertIn("permissionMode: default",af)
+                        self.assertNotRegex(af,r"(?m)^(mcpServers|disallowedTools):")
+                        self.assertIn('    - matcher: "Bash"',af)
+                        self.assertIn(f'claude_local_job.py" gate {operation}',af)
+                        self.assertEqual(af.count("type: command"),1)
+                        self.assertNotIn("mcp__",af+ab)
                     else:
+                        self.assertNotRegex(af, r"(?m)^(mcpServers|hooks|permissionMode):")
                         self.assertIn(f"`{agent}`", sb)
                         self.assertIn("kind: local\n", af)
                         self.assertEqual(re.findall(r"^  - (.*)$", af, re.M),

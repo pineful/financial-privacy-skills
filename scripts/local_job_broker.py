@@ -1,11 +1,16 @@
 """Optional local-only stdio broker. Stage real paths in the local terminal, not in prompts."""
 import argparse
+from contextlib import contextmanager
+import errno
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -17,6 +22,35 @@ JOB = re.compile(r'[0-9a-f]{32}\Z')
 MAX_MSG = 64 * 1024
 ENGINE = Path(__file__).resolve().with_name('reversible_file.py')
 TOOLS = {'mask_job':'mask','restore_job':'restore-result'}
+
+
+TRACE_TYPES = (PermissionError, FileExistsError, FileNotFoundError, OSError,
+               ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired)
+TRACE_PHASES = {
+    'validate','record','scope','slot-directory','slot-init','slot-acl','slot-stat',
+    'slot-open','slot-verify','slot-acquire','slot-close','claim','engine','engine-receipt',
+    'hook-validate','hook-scope','hook-ticket',
+}
+
+
+def trace_failure(phase, exc):
+    """Synthetic CI only. No exception message, job ID, file path, or contents."""
+    if os.environ.get('CI')!='true' or os.environ.get('PRIVACY_CI_SYNTHETIC_TRACE')!='1' or phase not in TRACE_PHASES:
+        return
+    def bounded(n):
+        return n if type(n) is int and 0<=n<=65535 else None
+    obj={'phase':phase,'category':next((t.__name__ for t in TRACE_TYPES if isinstance(exc,t)), 'Other'),
+         'errno':bounded(getattr(exc,'errno',None)),'winerror':bounded(getattr(exc,'winerror',None))}
+    print('privacy-ci-trace: '+json.dumps(obj,separators=(',',':')),file=sys.stderr,flush=True)
+
+
+@contextmanager
+def trace_step(phase):
+    try:
+        yield
+    except Exception as exc:
+        trace_failure(phase,exc)
+        raise
 
 
 def protected(path, *, create=False):
@@ -69,15 +103,101 @@ def stage(root, kind, inputs):
     return {'state':'STAGED_LOCAL','job_id':job}
 
 
-def run_job(root, name, arguments):
+
+def windows_slots(root):
+    """Publish only a complete owner-only slot directory; never expose a half-initialized ACL."""
+    from windows_local_security import check_private, require_local
+    target=require_local(root/'.execution-slots')
+    try:
+        return protected(target)
+    except ValueError:
+        # The target may appear concurrently. Build privately; Windows rename
+        # is no-replace, and the winner is checked again below.
+        pass
+    # The containing jobs root has already passed the private ACL check.
+    # Build privately under that same NTFS directory; rename keeps object ACLs.
+    staging=protected(root/('.slot-init-'+secrets.token_hex(16)),create=True)
+    try:
+        for i in range(4):
+            write_new(staging/f'{i}.lock',b'.')
+            check_private(staging/f'{i}.lock')
+        try:
+            os.rename(staging,target)
+        except FileExistsError:
+            # A concurrent initializer already published the complete directory.
+            pass
+        return protected(target)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging)
+
+
+@contextmanager
+def execution_slot(root):
+    """A nonblocking four-slot limit shared by cooperating launcher processes."""
+    with trace_step('slot-directory'):
+        slots = windows_slots(root) if WINDOWS else protected(root/'.execution-slots',create=True)
+    for index in range(4):
+        path = slots/f'{index}.lock'
+        if not WINDOWS:
+            with trace_step('slot-init'):
+                try:
+                    write_new(path,b'.')
+                except FileExistsError:
+                    pass
+        if WINDOWS:
+            with trace_step('slot-acl'):
+                from windows_local_security import check_private, require_local
+                path = require_local(path)
+                check_private(path)
+        with trace_step('slot-stat'):
+            before=path.lstat()
+            if (not stat.S_ISREG(before.st_mode) or before.st_size!=1
+                    or (not WINDOWS and (before.st_uid!=os.getuid() or before.st_mode&0o077))):
+                raise ValueError('invalid execution lock')
+        with trace_step('slot-open'):
+            fd = os.open(path,os.O_RDWR|getattr(os,'O_BINARY',0)|getattr(os,'O_NOFOLLOW',0))
+        try:
+            with trace_step('slot-verify'):
+                live=os.fstat(fd)
+                if not stat.S_ISREG(live.st_mode) or not os.path.samestat(live,before):
+                    raise ValueError('invalid execution lock')
+            with trace_step('slot-acquire'):
+                if WINDOWS:
+                    import msvcrt
+                    lock = lambda: msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+                else:
+                    import fcntl
+                    lock = lambda: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                try:
+                    lock()
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES,errno.EAGAIN,errno.EDEADLK):
+                        raise
+                    continue
+            yield True
+            return
+        finally:
+            with trace_step('slot-close'):
+                os.close(fd)
+    yield False
+
+
+def run_job(root, name, arguments, *, expected_record_sha256=None):
     job=None
+    phase='validate'
     try:
         candidate=arguments['job_id'] if isinstance(arguments,dict) and set(arguments)=={'job_id'} else None
         if not isinstance(candidate,str) or not JOB.fullmatch(candidate) or name not in TOOLS:
             raise ValueError('invalid request')
         job=candidate
+        phase='record'
         d=protected(root/job)
-        record=json.loads(read_regular(d/'request.json',MAX_MSG,private=True))
+        raw=read_regular(d/'request.json',MAX_MSG,private=True)
+        if expected_record_sha256 is not None and hashlib.sha256(raw).hexdigest()!=expected_record_sha256:
+            raise ValueError('approved request bytes changed')
+        record=json.loads(raw)
+        phase='scope'
         op=TOOLS[name]
         if record['kind'] != op:
             raise ValueError('wrong operation')
@@ -102,15 +222,23 @@ def run_job(root, name, arguments):
         else:
             raise ValueError('bad job scope')
         # Atomically claim only the intended action: prevent race/replay across server instances.
-        write_new(d/'claimed',b'local only\n')
-        result=subprocess.run([sys.executable,str(ENGINE),*args],capture_output=True,timeout=90)
+        phase='slot-acquire'
+        with execution_slot(root) as reserved:
+            if not reserved:
+                return {'state':'BUSY','job_id':job}
+            phase='claim'
+            write_new(d/'claimed',b'local only\n')
+            phase='engine'
+            result=subprocess.run([sys.executable,str(ENGINE),*args],capture_output=True,timeout=90)
         if result.returncode or len(result.stdout)>MAX_MSG:
             raise ValueError('local processor did not complete')
+        phase='engine-receipt'
         state=json.loads(result.stdout)['state']
         if state not in ({expected,'RESULT_RESTORED_LOCAL'} if op=='restore-result' else {expected}):
             raise ValueError('unexpected local processor status')
         return {'state':expected,'job_id':job}
-    except Exception:
+    except Exception as exc:
+        trace_failure(phase,exc)
         return {'state':'BLOCKED',**({'job_id':job} if job else {})}
 
 

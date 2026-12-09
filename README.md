@@ -18,6 +18,8 @@
 
 ## 파일을 로컬에서 가리고 복원하려면
 
+[Claude Code의 MCP 없는 실행 방법](docs/claude-direct.md): 로컬 PC와 명시 동의가 필요한 Claude Code Cloud VM을 구분합니다. Cloud 경로는 기존에 해당 VM에 있는 파일만 다루며, 원본·키·대조표·복원본을 별도 서비스로 옮기지 않습니다. 두 Claude 경로의 실제 모델 호출은 아직 미검증입니다.
+
 - [Windows 설치와 합성 검증](docs/windows-native.ko.md): WSL2 없이 Windows x64의 네이티브 Python 3.12와 로컬 NTFS에서 실행합니다. [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0)을 설치하고, Excel 사용 시 저장소의 Python 의존성을 준비합니다. Linux에서도 같은 파일 명령을 사용합니다. 기본 동작에는 네트워크 강제 차단이나 클라우드 LLM 호출이 없습니다.
 - [키와 지원 파일 형식](docs/reversible-files.ko.md): 복원 PC에서 키 쌍을 한 번 만들고, 가리기는 공개키로 복원표를 암호화합니다. 개인키가 있는 로컬 환경에서만 복원합니다. 핵심 지원 형식은 UTF-8 TXT·기본 Markdown·CSV/TSV·JSON/JSONL과 단순 XLSX입니다.
 - 엑셀 사본은 보이는 값만 새 통합문서에 옮깁니다. 숨은 데이터·원본 속성·메모·링크는 복사하지 않습니다. 보이는 수식이나 병합 셀이 있으면 보류합니다. XLSX 복원표에는 **원본 전체의 암호화된 사본**도 들어가므로 원본급으로 보호해야 합니다. 가린 사본과 일치하는 복원표로 원본을 복원하며, AI가 편집한 사본에는 원값을 다시 채우지 않습니다.
