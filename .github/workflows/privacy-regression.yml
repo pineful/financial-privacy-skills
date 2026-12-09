@@ -60,6 +60,17 @@ jobs:
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_safe_projection.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_result_rehydration.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_local_job_broker.py -v
+      - name: Set up Node for unauthenticated local CLI checks
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify vendor CLI registrations without model credentials
+        run: |
+          npm --prefix evaluation/ci/vendor-cli ci --ignore-scripts --no-fund --no-audit
+          vendor="$PWD/evaluation/ci/vendor-cli/node_modules"
+          bash evaluation/ci/vendor_cli_smoke.sh \
+            "$vendor/@anthropic-ai/claude-code-linux-x64/claude" "$vendor/.bin/gemini"
       - name: Verify practical failure replay without network
         run: python evaluation/ci/fail_on_network.py python evaluation/ci/practical_gate.py
       - name: Verify 100 encrypted unique file pairs and key separation

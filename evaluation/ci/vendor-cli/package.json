@@ -1,0 +1,9 @@
+{
+  "name": "privacy-vendor-cli-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.337",
+    "@google/gemini-cli": "0.73.0"
+  }
+}

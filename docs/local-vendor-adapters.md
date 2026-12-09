@@ -44,6 +44,8 @@ python scripts/local_job_broker.py stage-restore-result /local/result.xlsx --pai
 
 ## 동시 요청과 검증
 
+자동 검사 `evaluation/ci/vendor_cli_smoke.sh`는 격리된 합성 환경에서 Claude Code 2.1.337과 Gemini CLI 0.73.0으로 프로젝트의 stdio 연결을 확인하고 Gemini 전용 스킬 2개의 검색을 확인합니다. 로그인, API 호출, 모델의 스킬 선택, 실제 서버 전송 또는 사용자 PC의 권한 분리를 검사하지 않습니다. 별도의 로컬 중계기 시험은 허용 인자와 상태 코드, 승인 없는 복원 거부를 검사합니다.
+
 합성 환경에서 Codex CLI 0.172.0-alpha.2는 등록 목록, Claude Code 2.1.337 및 Gemini CLI 0.72.1은 stdio 연결 상태까지 확인했습니다. Gemini CLI의 전용 스킬 두 개도 목록에서 확인했습니다. **이는 모델이 실제로 스킬을 불러 전용 작업자를 하나만 시작했다는 증거는 아닙니다.**
 
 각 호출은 다른 작업표와 대응 전용 작업자를 사용합니다. Claude Code는 같은 포크 스킬을 앞선 실행 중 호출하면 뒤 이은 호출의 완료를 대기하는 경우가 있으며 비대화형 모드에서도 대기합니다. Gemini 및 Codex의 동시 처리·입력 전달은 설치한 버전과 런타임에 따라 확인해야 합니다. 즉시 병렬성이나 고객 PC의 권한 분리를 보장하지 않습니다.

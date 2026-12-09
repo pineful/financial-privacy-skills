@@ -1,5 +1,9 @@
 # Financial Privacy Skills
 
+## Supported scope
+
+The verified scope is the standalone **local CLI** on Windows and Linux. Appending workbooks by header runs locally without a model. Codex, Claude Code, and Gemini CLI adapters are experimental. Live model dispatch to a named worker, automatic routing from a natural-language request, and vendor egress have not been verified. For sensitive documents, start with the standalone local CLI.
+
 ## Safer workflow after practical document review
 
 Keep merge, sort and extraction local. For an approved external step, prepare only fixed-schema workflow facts or opaque row handles; no automatic upload. General masking previews stay local. Missing issued placeholders or required workbook rows block edited-result restoration. Free-form text still needs contextual human review. [Commands and verification scope (Korean)](practical-release-gate.ko.md).

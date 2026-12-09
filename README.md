@@ -1,5 +1,9 @@
 # Financial Privacy Skills · 금융정보 가리기·복원
 
+## 공개 지원 범위
+
+검증 범위는 Windows·Linux에서 직접 실행하는 **로컬 CLI**입니다. 같은 열 이름의 엑셀 결합은 모델 없이 로컬에서 처리합니다. Codex·Claude Code·Gemini CLI 어댑터는 실험용입니다. 모델이 스킬과 전용 작업자를 실제로 호출하는지, 한 줄 요청으로 자동 연결되는지, 벤더에 무엇이 전송되는지는 검증되지 않았습니다. 중요한 문서는 검증된 독립 로컬 CLI부터 사용하세요.
+
 ## 실문서 시험을 반영한 외부 처리 경로
 
 [피드백별 릴리스 테스트 체크리스트](evaluation/ci/release-checklist.ko.md)에서 합격 기준과 검증 범위를 확인하세요. 주소 예외는 [로컬 TXT 검토본](docs/practical-release-gate.ko.md#주소-예외-로컬-txt-검토본-전용)에만 적용됩니다.
