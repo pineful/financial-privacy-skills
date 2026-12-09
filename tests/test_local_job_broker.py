@@ -38,6 +38,16 @@ class LocalJobBroker(unittest.TestCase):
         r=self.call('serve',stdin=''.join(json.dumps(d)+'\n' for d in request))
         self.assertEqual(r.returncode,0)
         self.assertNotIn(str(self.p),r.stdout+r.stderr)
+        if self.env.get('PRIVACY_CI_SYNTHETIC_TRACE')=='1':
+            for line in r.stderr.splitlines():
+                if line.startswith('privacy-ci-trace: '):
+                    obj=json.loads(line.removeprefix('privacy-ci-trace: '))
+                    self.assertEqual(set(obj),{'phase','category','errno','winerror'})
+                    self.assertRegex(obj['phase'],r'^[a-z-]+$')
+                    self.assertRegex(obj['category'],r'^[A-Za-z]+$')
+                    self.assertTrue(all(x is None or type(x) is int and 0<=x<=65535
+                                        for x in (obj['errno'],obj['winerror'])))
+                    print('privacy-ci-trace:', self.id().rsplit('.',1)[-1], json.dumps(obj))
         self.assertNotIn('SYNTHETIC-PRIVATE',r.stdout+r.stderr)
         return {x['id']:x['result'] for x in map(json.loads,r.stdout.splitlines())}
 
