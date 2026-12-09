@@ -80,7 +80,7 @@ jobs:
           python evaluation/ci/benchmark1000.py
           python evaluation/ci/verify_receiver.py
           python evaluation/ci/check_gate.py
-      - name: Verify offline ASR and rule adapter
+      - name: Verify offline ASR on default and oneDNN backends and rule adapter
         run: python evaluation/ci/extra_smoke.py
       - name: Run smallest local LLM comparison, not a privacy oracle
         run: python evaluation/ci/small_llm_probe.py
@@ -146,7 +146,7 @@ jobs:
       ${{ github.event_name == 'push' &&
           github.repository == 'pineful/financial-privacy-skills' &&
           github.ref == 'refs/heads/main' &&
-          github.event.before == '15f78664758773d97d25c81fb2b3d76f597e74a4' }}
+          github.event.before == 'd1bb74c07960e2db803bef7353c2fe2d07405d01' }}
     needs: required-result
     runs-on: ubuntu-24.04
     timeout-minutes: 5

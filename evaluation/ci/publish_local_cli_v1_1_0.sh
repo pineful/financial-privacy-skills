@@ -10,7 +10,7 @@ test "${GITHUB_REPOSITORY:-}" = "$repo"
 test "${GITHUB_REF:-}" = refs/heads/main
 [[ "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-test "$(git rev-parse HEAD^)" = 15f78664758773d97d25c81fb2b3d76f597e74a4
+test "$(git rev-parse HEAD^)" = d1bb74c07960e2db803bef7353c2fe2d07405d01
 test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
 
 if ! gh api "$ref" --silent; then

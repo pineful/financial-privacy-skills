@@ -134,7 +134,11 @@ def transcribe(input_file,model_dir,lang):
             raise ValueError('use a 16 kHz PCM WAV; one file at most 60 minutes')
         raw=f.readframes(frames)
     data=np.frombuffer(raw,dtype='<i2').reshape(-1,channels)
-    model=WhisperModel(str(model_dir),device='cpu',compute_type='int8',local_files_only=True,cpu_threads=2)
+    # Match the OpenMP team size to CTranslate2's thread count. The oneDNN
+    # backend can return zero words with a two-thread model and a one-thread
+    # process ceiling (e.g. a constrained runner); MKL can mask that bug.
+    # Keep INT8 and use a single worker across CPU backends.
+    model=WhisperModel(str(model_dir),device='cpu',compute_type='int8',local_files_only=True,cpu_threads=1)
     grouped=[]
     for c in range(channels):
         samples=data[:,c].astype(np.float32)/32768.0
@@ -199,7 +203,7 @@ def main():
             print(json.dumps({'state':'BLOCKED_REVIEW_REQUIRED','reason':'NO_CANDIDATES_DETECTED','word_count':sum(map(len,groups))}))
             return 3
         if any(k.startswith('ambiguous_') for k,_,_ in hits):
-            print(json.dumps({'state':'BLOCKED_REVIEW_REQUIRED','reason':'INCOMPLETE_SENSITIVE_SEQUENCE'}))
+            print(json.dumps({'state':'BLOCKED_REVIEW_REQUIRED','reason':'INCOMPLETE_SENSITIVE_SEQUENCE','word_count':sum(map(len,groups))}))
             return 4
         specs=[{'label':k,'start_ms':s,'end_ms':e,'pad_before_ms':160,'pad_after_ms':200} for k,s,e in hits]
         result=apply_wav(src,dest,{'ranges':specs},require_review=False)
