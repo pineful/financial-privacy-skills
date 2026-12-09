@@ -2,6 +2,7 @@
 
 Never send an original, mapping, identity, or restored file to a model.
 """
+import argparse
 import base64
 import csv
 import hashlib
@@ -367,20 +368,21 @@ def make_xlsx_mask(raw, layout):
                     'slots': slots, 'original_workbook': base64.b64encode(raw).decode('ascii')}
 
 
-def mask(path,directory,layout,context,address_policy='mask'):
+def mask(path,directory,layout,context,address_policy='mask',source_sha256=None):
     ext=path.suffix.lower()
     if ext not in SUFFIXES | {'.xlsx'}:raise ValueError('unsupported reversible format')
     if address_policy != 'mask' and ext != '.txt':raise ValueError('address exceptions are TXT-only')
     if WINDOWS:
         from windows_local_security import require_local, restrict_private
         directory = require_local(directory)
+    raw=read_regular(path,MAX_WORKBOOK if ext == '.xlsx' else MAX_SOURCE)
+    if source_sha256 is not None and (not HEX.fullmatch(source_sha256) or digest(raw)!=source_sha256):
+        raise ValueError('changed staged source')
     pub=recipient(read_regular(config()/'recipient.agepub',4096))
     if ext == '.xlsx':
         if context:raise ValueError('context spans unsupported for workbook')
-        raw=read_regular(path,MAX_WORKBOOK)
         masked,receipt=make_xlsx_mask(raw,layout)
     else:
-        raw=read_regular(path,MAX_SOURCE)
         extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
         masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,address_policy=address_policy)
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
@@ -398,7 +400,7 @@ def mask(path,directory,layout,context,address_policy='mask'):
         target.unlink(missing_ok=True)
         directory.rmdir()
         raise
-    result = {'state':'REVIEW_REQUIRED','mapping':'mapping.age','masked':'masked'+ext,'masked_spans':len(receipt['slots'])}
+    result = {'state':('REVIEW_REQUIRED' if address_policy=='mask' else 'LOCAL_ONLY'),'mapping':'mapping.age','masked':'masked'+ext,'masked_spans':len(receipt['slots'])}
     if ext == '.xlsx':
         result['workbook_preview'] = 'VISIBLE_VALUES_ONLY'
     return result
@@ -543,12 +545,14 @@ def main():
     m=modes.add_parser('mask');m.add_argument('source',type=Path);m.add_argument('--output-dir',type=Path,required=True)
     m.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
     m.add_argument('--local-context-spans',type=Path)
+    m.add_argument('--expected-source-sha256',help=argparse.SUPPRESS)
     m.add_argument('--address-policy',choices=ADDRESS_POLICIES,default='mask')
     c=modes.add_parser('check-pair');c.add_argument('masked',type=Path);c.add_argument('mapping',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
     entry = modes.add_parser('prepare-result-xlsx')
     entry.add_argument('masked',type=Path)
+    entry.add_argument('--mapping',required=True,type=Path)
     entry.add_argument('--output',type=Path,required=True)
     for action in ('plan-result','restore-result'):
         entry = modes.add_parser(action)
@@ -565,12 +569,13 @@ def main():
     try:
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
-        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy)
+        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256)
         elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
         elif a.cmd=='prepare-result-xlsx':
             import result_rehydration
-            ans=result_rehydration.prepare_xlsx(a.masked,a.output,SimpleNamespace(read_regular=read_regular,write_new=write_new))
+            ans=result_rehydration.prepare_xlsx(a.masked,a.mapping,a.output,SimpleNamespace(read_regular=read_regular,
+                decrypt_map_bytes=decrypt_map_bytes,write_new=write_new))
         else:
             import result_rehydration
             ans=result_rehydration.run(a.result,a.pair,SimpleNamespace(read_regular=read_regular,

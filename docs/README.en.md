@@ -58,7 +58,7 @@ python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-
 ## Restoring tokens in a cloud-edited result
 
 Use [the local round-trip guide](cloud-result-local-restore.ko.md) for synthetic edited-result tests, not uploads. Use `plan-result` and `restore-result` to verify the edited result against the original local masked-file/encrypted-map pairs and then restore known tokens locally. The original `restore` command is for byte-exact recovery, not edited results. For a simple column-name Excel merge, use the local merge program instead. [Local Codex, Claude Code and Gemini CLI setup](local-vendor-adapters.md) does not include web chat.
-For the local synthetic XLSX round-trip, run `prepare-result-xlsx` on the local masked copy. The returned workbook must keep the generated row ID and original field names; row and column reordering is allowed. Do not send the review workbook, mapping or private key using this workflow.
+For the local synthetic XLSX round-trip, run `prepare-result-xlsx` on the local masked copy with its matching encrypted map (`--mapping`). The returned workbook must keep the generated row ID and original field names; row and column reordering is allowed. Do not send the review workbook, mapping or private key using this workflow.
 
 ## Separate synthetic demo and Codex handoff
 

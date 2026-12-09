@@ -104,7 +104,8 @@ class LocalJobBroker(unittest.TestCase):
             self.assertEqual(staged.returncode,0,staged.stderr)
             jobs.append(json.loads(staged.stdout)['job_id'])
         r=self.rpc([self.mask(job) for job in jobs])
-        self.assertEqual([self.state(x) for x in r.values()],['REVIEW_REQUIRED']*2)
+        self.assertEqual(self.state(r[1]),'LOCAL_ONLY')
+        self.assertEqual(self.state(r[2]),'REVIEW_REQUIRED')
         local=self.priv/jobs[0]/'result'
         partial=(local/'masked.txt').read_text(encoding='utf-8')
         self.assertIn('가상시 모형구 예시동',partial)
@@ -117,6 +118,30 @@ class LocalJobBroker(unittest.TestCase):
                           '--confirm-local-restore'],capture_output=True,env=self.env,timeout=20)
         self.assertEqual(q.returncode,0,q.stderr)
         self.assertEqual(output.read_bytes(),src.read_bytes())
+
+    def test_changed_source_after_staging_is_blocked_without_output(self):
+        job=self.stage(0)
+        src=self.p/'private-source-0.txt'
+        raw=src.read_bytes()
+        src.write_bytes(raw.replace(b'-0',b'-1'))
+        response=self.rpc([self.mask(job)])[1]
+        self.assertEqual(self.state(response),'BLOCKED')
+        self.assertTrue(response['isError'])
+        self.assertFalse((self.priv/job/'result').exists())
+        src.write_bytes(raw)
+        self.assertEqual(self.state(self.rpc([self.mask(job)])[1]),'BLOCKED')
+        self.assertFalse((self.priv/job/'result').exists())
+
+    def test_damaged_source_blocks_without_producing_artifacts(self):
+        src=self.p/'damaged.txt'
+        src.write_bytes(b'\xffSYNTHETIC-PRIVATE')
+        staged=self.call('stage-mask',str(src))
+        self.assertEqual(staged.returncode,0,staged.stderr)
+        job=json.loads(staged.stdout)['job_id']
+        result=self.rpc([self.mask(job)])[1]
+        self.assertEqual(self.state(result),'BLOCKED')
+        self.assertTrue(result['isError'])
+        self.assertFalse((self.priv/job/'result').exists())
 
     def test_api_cannot_supply_paths_or_change_job_operation(self):
         job=self.stage(0)

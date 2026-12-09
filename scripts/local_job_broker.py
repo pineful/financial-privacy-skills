@@ -10,7 +10,8 @@ import subprocess
 import sys
 import threading
 
-from reversible_file import config, read_regular, write_new, WINDOWS, ADDRESS_POLICIES
+from reversible_file import (config, digest, read_regular, write_new, WINDOWS, ADDRESS_POLICIES,
+                             MAX_SOURCE, MAX_WORKBOOK, SUFFIXES)
 
 JOB = re.compile(r'[0-9a-f]{32}\Z')
 MAX_MSG = 64 * 1024
@@ -80,12 +81,14 @@ def run_job(root, name, arguments):
         op=TOOLS[name]
         if record['kind'] != op:
             raise ValueError('wrong operation')
-        if (op=='mask' and set(record) in ({'kind','source','layout'},
-                {'kind','source','layout','address_policy'}) and record['layout'] in ('auto','pairs','columns')
-                and record.get('address_policy','mask') in ADDRESS_POLICIES):
-            args=[op,local_path(record['source']),'--output-dir',str(d/'result'),'--layout',record['layout']]
-            args+=['--address-policy', record.get('address_policy','mask')]
-            expected='REVIEW_REQUIRED'
+        if (op=='mask' and set(record)=={'kind','source','source_sha256','layout','address_policy'}
+                and record['layout'] in ('auto','pairs','columns')
+                and record['address_policy'] in ADDRESS_POLICIES
+                and re.fullmatch(r'[0-9a-f]{64}',record['source_sha256'])):
+            policy=record['address_policy']
+            args=[op,local_path(record['source']),'--output-dir',str(d/'result'),'--layout',record['layout'],
+                  '--address-policy',policy,'--expected-source-sha256',record['source_sha256']]
+            expected='REVIEW_REQUIRED' if policy=='mask' else 'LOCAL_ONLY'
         elif op=='restore-result' and set(record)=={'kind','result','pairs','digest'} and re.fullmatch(r'[0-9a-f]{64}',record['digest']):
             path=local_path(record['result'])
             if not isinstance(record['pairs'],list) or not 1<=len(record['pairs'])<=16:
@@ -191,7 +194,13 @@ def main():
         if args.mode=='serve':
             serve(root)
         elif args.mode=='stage-mask':
-            print(json.dumps(stage(root,'mask',{'source':local_path(args.source),'layout':args.layout,'address_policy':args.address_policy})))
+            source=Path(local_path(args.source))
+            ext=source.suffix.lower()
+            if ext not in SUFFIXES | {'.xlsx'} or (args.address_policy!='mask' and ext!='.txt'):
+                raise ValueError('unsupported source or policy')
+            checksum=digest(read_regular(source,MAX_WORKBOOK if ext=='.xlsx' else MAX_SOURCE))
+            print(json.dumps(stage(root,'mask',{'source':str(source),'source_sha256':checksum,
+                  'layout':args.layout,'address_policy':args.address_policy})))
         else:
             if (not args.confirm_local_restore or not re.fullmatch(r'[0-9a-f]{64}',args.approval_digest)
                     or not 1<=len(args.pair)<=16):

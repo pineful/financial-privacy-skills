@@ -173,12 +173,24 @@ def mask_rows(raw):
         raise
 
 
-def prepare_xlsx(masked, output, reversible):
+def prepare_xlsx(masked, mapping, output, reversible):
     if masked.suffix.lower() != '.xlsx' or output.suffix.lower() != '.xlsx':
         raise ValueError('only XLSX uses row handles')
     if output.exists() or output.is_symlink():
         raise ValueError('existing output')
     raw = reversible.read_regular(masked,MAX_XLSX_BYTES)
+    def read_pair(path, limit, private=False):
+        if path == masked and not private:
+            if len(raw)>limit:
+                raise ValueError('prepared workbook size')
+            return raw
+        if path == mapping and private:
+            return reversible.read_regular(path,limit,private=True)
+        raise ValueError('unexpected or conflicting pair paths')
+
+    from types import SimpleNamespace
+    pairs_to_slots([(masked,mapping)],'.xlsx',SimpleNamespace(
+        read_regular=read_pair,decrypt_map_bytes=reversible.decrypt_map_bytes))
     source,fields,rows,_ = mask_rows(raw)
     try:
         from openpyxl import Workbook

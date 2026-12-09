@@ -124,12 +124,26 @@ class ResultCLI(unittest.TestCase):
         w.save(source)
         a = self.mask(source,name)
         delivery = self.p/f'{name}-delivery.xlsx'
-        self.call('prepare-result-xlsx',a[0],'--output',delivery)
+        self.call('prepare-result-xlsx',a[0],'--mapping',a[1],'--output',delivery)
         book = load_workbook(delivery)
         try:
             return a, book.active['A2'].value, book.active['C2'].value
         finally:
             book.close()
+
+    def test_prepare_requires_verified_original_pair(self):
+        pair_a,token,_ = self.workbook_pair('auth-a',SYNTHETIC[0])
+        pair_b,_,_ = self.workbook_pair('auth-b',SYNTHETIC[1])
+        fake=self.p/'not-masked.xlsx'
+        w=Workbook()
+        w.active.append(['계좌번호','메모'])
+        w.active.append([token,SYNTHETIC[1]])
+        w.save(fake)
+        w.close()
+        target=self.p/'must-not-create.xlsx'
+        for workbook,mapping in ((fake,pair_a[1]),(pair_a[0],pair_b[1]),(pair_b[0],pair_b[0])):
+            self.call('prepare-result-xlsx',workbook,'--mapping',mapping,'--output',target,ok=False)
+            self.assertFalse(target.exists())
 
     def test_pair_checker_verifies_ciphertext_and_slots_without_writing(self):
         a,b = self.txt_pair(0),self.txt_pair(1)
@@ -194,7 +208,7 @@ class ResultCLI(unittest.TestCase):
         w.save(source)
         pair = self.mask(source,'same-map')
         delivery = self.p/'outbound.xlsx'
-        self.call('prepare-result-xlsx',pair[0],'--output',delivery)
+        self.call('prepare-result-xlsx',pair[0],'--mapping',pair[1],'--output',delivery)
         result = self.p/'candidate.xlsx'
         for change in ('swap','field','no-row-id','duplicate-row-id','rename-field'):
             w=load_workbook(delivery)
@@ -223,7 +237,7 @@ class ResultCLI(unittest.TestCase):
         w.save(source)
         a = self.mask(source,'public-row')
         prepared = self.p/'prepared.xlsx'
-        self.call('prepare-result-xlsx',a[0],'--output',prepared)
+        self.call('prepare-result-xlsx',a[0],'--mapping',a[1],'--output',prepared)
         w = load_workbook(prepared)
         w.active.delete_rows(3)
         result = self.p/'incomplete-row.xlsx'
