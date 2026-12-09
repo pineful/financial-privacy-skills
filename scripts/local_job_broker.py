@@ -109,9 +109,9 @@ def windows_slots(root):
     try:
         return protected(target)
     except ValueError:
-        if target.exists() or target.is_symlink():
-            # An existing malformed or non-private directory is not ours to change.
-            raise
+        # The target may appear concurrently. Build privately; Windows rename
+        # is no-replace, and the winner is checked again below.
+        pass
     # The containing jobs root has already passed the private ACL check.
     # Build privately under that same NTFS directory; rename keeps object ACLs.
     staging=protected(root/('.slot-init-'+secrets.token_hex(16)),create=True)
