@@ -94,3 +94,5 @@ Use `ko`, `en` or `ja` to choose transcription language. A plain-text local name
 
 ### Optional local address policy
 For one-field-per-line UTF-8 TXT notes only, choose `--address-policy mask` (default), `keep` (keep physical address), or `dong` (keep an explicitly written Korean locality prefix through dong, otherwise mask the whole address). This changes only the local review copy and does not expand the outbound schema. Automatic prompt routing in vendor apps has not been verified. [Details and checklist](practical-release-gate.ko.md).
+
+[Claude Code experimental setup without MCP (local PC or explicitly approved Cloud workspace)](claude-direct.md).

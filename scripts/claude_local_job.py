@@ -1,0 +1,237 @@
+"""Narrow Claude Code adapter: a single staged-job invocation, without MCP."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+import local_job_broker as broker
+
+ROOT = Path(__file__).resolve().parents[1]
+COMMAND = "python scripts/claude_local_job.py"
+CLOUD_WARNING = (
+    "WARNING: Cloud VM storage is not your PC. The original is already in the cloud. "
+    "The mapping, separate key and restored result stay on this VM and may be lost when it expires. "
+    "Do not send these files to model chat, source control, or other services."
+)
+DENIAL = "BLOCKED: this worker can run only its staged job through the reviewed launcher."
+OPERATIONS = {"mask":"mask_job", "restore":"restore_job"}
+SCOPES = ("local", "cloud")
+
+
+def command_allowed(role, payload):
+    return (
+        role in OPERATIONS and isinstance(payload,dict)
+        and payload.get("hook_event_name") == "PreToolUse"
+        and payload.get("tool_name") == "Bash"
+        and isinstance(payload.get("cwd"),str)
+        and Path(payload["cwd"]).resolve(strict=True) == ROOT
+        and isinstance(payload.get("tool_input"),dict)
+        and isinstance(cmd := payload["tool_input"].get("command"),str)
+        and re.fullmatch(re.escape(COMMAND) + rf" run {role} (?:local|cloud) [0-9a-f]{{32}}",cmd) is not None
+        and payload["tool_input"].get("dangerouslyDisableSandbox",False) is False
+        and payload["tool_input"].get("run_in_background",False) is False
+    )
+
+
+def hosted_hint():
+    return os.environ.get("CLAUDE_CODE_REMOTE","").lower() in {"1","true"}
+
+
+def setup_scope(scope):
+    if scope=="cloud":
+        return cloud_config()
+    if hosted_hint():
+        raise ValueError("Cloud sessions cannot use the PC-local namespace")
+    return None
+
+
+def approval_file(root,job):
+    return broker.protected(root/job)/"claude-dispatch.json"
+
+
+def permit(root,role,scope,job):
+    marker=approval_file(root,job)
+    wanted={"role":role,"scope":scope,"until":int(time.time())+300}
+    try:
+        previous=json.loads(broker.read_regular(marker,256,private=True))
+    except FileNotFoundError:
+        pass
+    else:
+        if (previous.get("role")==role and previous.get("scope")==scope
+                and type(previous.get("until")) is int and int(time.time())<=previous["until"]):
+            return
+        marker.unlink()
+    broker.write_new(marker,json.dumps(wanted).encode("ascii"))
+
+
+def consume(root,role,scope,job):
+    marker=approval_file(root,job)
+    wanted=json.loads(broker.read_regular(marker,256,private=True))
+    if (wanted.get("role")!=role or wanted.get("scope")!=scope or type(wanted.get("until")) is not int
+            or not int(time.time())<=wanted["until"]<=int(time.time())+300):
+        raise ValueError("reviewed hook did not authorize this dispatch")
+    marker.unlink()  # One consumer; the broker also atomically claims the actual job.
+
+
+def guard(role):
+    try:
+        raw = sys.stdin.buffer.read(broker.MAX_MSG + 1)
+        if len(raw)>broker.MAX_MSG:
+            raise ValueError("invalid hook input")
+        payload=json.loads(raw)
+        if command_allowed(role,payload):
+            _,scope,job=payload["tool_input"]["command"].rsplit(" ",3)[-3:]
+            setup_scope(scope)
+            permit(broker.job_root(),role,scope,job)
+            return 0  # Keep Claude's normal permission checks; do not auto-approve.
+    except (OSError,ValueError,TypeError,RuntimeError,AttributeError):
+        pass
+    print(DENIAL,file=sys.stderr)
+    if hosted_hint():
+        print(CLOUD_WARNING,file=sys.stderr)
+    return 2
+
+
+def cloud_config(create=False):
+    if broker.WINDOWS:
+        raise ValueError("cloud workspace requires a supported POSIX VM")
+    base = broker.protected(Path.home() / ".financial-privacy-claude-cloud",create=create)
+    os.environ["XDG_CONFIG_HOME"] = str(base)
+    return base
+
+
+def cloud_input(path, base, *, pair=False):
+    """No upload, symlinks, repository path, or read from another namespace."""
+    p = Path(path)
+    if not p.is_absolute() or p.resolve(strict=True) != p or not p.is_file():
+        raise ValueError("use an existing regular file in the cloud workspace")
+    roots = [base / "inputs"]
+    if pair:
+        roots += [base / "financial-privacy" / "jobs"]
+    root = next((r for r in roots if p.is_relative_to(r)),None)
+    if root is None:
+        raise ValueError("outside the cloud workspace")
+    d = p.parent
+    while d != root.parent:
+        broker.protected(d)
+        d = d.parent
+    return str(p)
+
+
+def cloud_stage(args, base):
+    # These commands are only for a user-authorized staging step, never the worker.
+    if not args.accept_cloud_storage:
+        raise ValueError("explicit cloud storage acknowledgement required")
+    if args.action == "cloud-setup":
+        broker.protected(base/"inputs",create=True)
+        priv = base / "financial-privacy"
+        if (priv/"identity.agekey").is_file() and (priv/"recipient.agepub").is_file():
+            broker.read_regular(priv/"identity.agekey",broker.MAX_MSG,private=True)
+            broker.read_regular(priv/"recipient.agepub",broker.MAX_MSG,private=True)
+        else:
+            from reversible_file import setup
+            setup()
+        return {"state":"CLOUD_READY"}
+    if args.action == "cloud-stage-mask":
+        path = cloud_input(args.source,base)
+        exe = Path(broker.__file__).resolve()
+        command = [str(exe),"stage-mask",path,"--layout",args.layout,"--address-policy",args.address_policy]
+    else:
+        path = cloud_input(args.result,base)
+        pairs = [cloud_input(s,base,pair=True) for pair in args.pair for s in pair]
+        if not 2 <= len(pairs) <= 32:
+            raise ValueError("invalid file pairs")
+        restore = args.action == "cloud-stage-restore"
+        if restore and not args.confirm_cloud_restore:
+            raise ValueError("separate restoration confirmation required")
+        command = [str(Path(broker.__file__).resolve()),"stage-restore-result",path] if restore else [
+            str(broker.ENGINE),"plan-result",path]
+        for i in range(0,len(pairs),2):
+            command += ["--pair",*pairs[i:i+2]]
+        if restore:
+            command += ["--approval-digest",args.approval_digest,"--confirm-local-restore"]
+    proc = subprocess.run([sys.executable,*command],capture_output=True,timeout=90)
+    if proc.returncode or len(proc.stdout)>broker.MAX_MSG:
+        raise ValueError("cloud staging blocked")
+    answer = json.loads(proc.stdout)
+    if args.action == "cloud-plan-result":
+        proof = answer.get("approval_digest","")
+        if not isinstance(proof,str) or not re.fullmatch(r"[0-9a-f]{64}",proof):
+            raise ValueError("result review incomplete")
+        return {"state":"CLOUD_REVIEW_REQUIRED","approval_digest":proof}
+    job = answer.get("job_id","")
+    if not isinstance(job,str) or not broker.JOB.fullmatch(job) or answer.get("state")!="STAGED_LOCAL":
+        raise ValueError("unexpected staging receipt")
+    return {"state":"CLOUD_STAGED","job_id":job}
+
+
+class SafeArgs(argparse.ArgumentParser):
+    def error(self,message):
+        # argparse's default error can echo an invalid argument (e.g. accidental PII).
+        self.exit(2,"BLOCKED: invalid launcher arguments.\n")
+
+
+def main():
+    p = SafeArgs(description=__doc__)
+    modes = p.add_subparsers(dest="action",required=True)
+    g = modes.add_parser("gate")
+    g.add_argument("role",choices=OPERATIONS)
+    run = modes.add_parser("run")
+    run.add_argument("role",choices=OPERATIONS)
+    run.add_argument("scope",choices=SCOPES)
+    run.add_argument("job")
+    for name in ("cloud-setup","cloud-stage-mask","cloud-plan-result","cloud-stage-restore"):
+        q = modes.add_parser(name)
+        q.add_argument("--accept-cloud-storage",action="store_true")
+        if name == "cloud-stage-mask":
+            q.add_argument("source")
+            q.add_argument("--layout",choices=("auto","columns","pairs"),default="auto")
+            q.add_argument("--address-policy",choices=broker.ADDRESS_POLICIES,default="mask")
+        elif name != "cloud-setup":
+            q.add_argument("result")
+            q.add_argument("--pair",nargs=2,action="append",required=True)
+            if name == "cloud-stage-restore":
+                q.add_argument("--approval-digest",required=True)
+                q.add_argument("--confirm-cloud-restore",action="store_true")
+    a=p.parse_args()
+    if a.action=="gate":
+        return guard(a.role)
+    cloud = a.action.startswith("cloud-") or (a.action=="run" and a.scope=="cloud")
+    if not broker.WINDOWS:
+        os.umask(0o077)
+    try:
+        if a.action=="run" and not broker.JOB.fullmatch(a.job):
+            raise ValueError("job identifier required")
+        if cloud:
+            if a.action!="run":
+                print(CLOUD_WARNING,file=sys.stderr)
+                if not a.accept_cloud_storage:
+                    raise ValueError("cloud storage not accepted")
+            base = cloud_config(create=a.action=="cloud-setup")
+        else:
+            setup_scope("local")
+        if a.action=="run":
+            root=broker.job_root()
+            consume(root,a.role,a.scope,a.job)
+            answer=broker.run_job(root,OPERATIONS[a.role],{"job_id":a.job})
+            if cloud:
+                answer={**answer,"storage":"CLOUD_VM","warning":CLOUD_WARNING}
+                if answer["state"]=="RESTORED_LOCAL":
+                    answer["state"]="RESTORED_IN_CLOUD_WORKSPACE"
+            print(json.dumps(answer,separators=(",",":")))
+            return 2 if answer["state"]=="BLOCKED" else (3 if answer["state"]=="BUSY" else 0)
+        print(json.dumps(cloud_stage(a,base),separators=(",",":")))
+        return 0
+    except Exception:
+        print(json.dumps({"state":"BLOCKED",
+                          **({"storage":"CLOUD_VM","warning":CLOUD_WARNING} if cloud or hosted_hint() else {})},
+                         separators=(",",":")))
+        return 2
+
+
+if __name__=="__main__":
+    sys.exit(main())

@@ -1,11 +1,14 @@
 """Optional local-only stdio broker. Stage real paths in the local terminal, not in prompts."""
 import argparse
+from contextlib import contextmanager
+import errno
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import threading
@@ -69,6 +72,49 @@ def stage(root, kind, inputs):
     return {'state':'STAGED_LOCAL','job_id':job}
 
 
+@contextmanager
+def execution_slot(root):
+    """A nonblocking four-slot limit shared by cooperating launcher processes."""
+    slots = protected(root/'.execution-slots',create=True)
+    for index in range(4):
+        path = slots/f'{index}.lock'
+        try:
+            write_new(path,b'.')
+        except FileExistsError:
+            pass
+        # Both the containing directory and the lock files are owner-only.
+        if WINDOWS:
+            from windows_local_security import check_private, require_local
+            path = require_local(path)
+            check_private(path)
+        before=path.lstat()
+        if (not stat.S_ISREG(before.st_mode) or before.st_size!=1
+                or (not WINDOWS and (before.st_uid!=os.getuid() or before.st_mode&0o077))):
+            raise ValueError('invalid execution lock')
+        fd = os.open(path,os.O_RDWR|getattr(os,'O_BINARY',0)|getattr(os,'O_NOFOLLOW',0))
+        try:
+            live=os.fstat(fd)
+            if not stat.S_ISREG(live.st_mode) or not os.path.samestat(live,before):
+                raise ValueError('invalid execution lock')
+            if WINDOWS:
+                import msvcrt
+                lock = lambda: msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                lock = lambda: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            try:
+                lock()
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES,errno.EAGAIN,errno.EDEADLK):
+                    raise
+                continue
+            yield True
+            return
+        finally:
+            os.close(fd)
+    yield False
+
+
 def run_job(root, name, arguments):
     job=None
     try:
@@ -102,8 +148,11 @@ def run_job(root, name, arguments):
         else:
             raise ValueError('bad job scope')
         # Atomically claim only the intended action: prevent race/replay across server instances.
-        write_new(d/'claimed',b'local only\n')
-        result=subprocess.run([sys.executable,str(ENGINE),*args],capture_output=True,timeout=90)
+        with execution_slot(root) as reserved:
+            if not reserved:
+                return {'state':'BUSY','job_id':job}
+            write_new(d/'claimed',b'local only\n')
+            result=subprocess.run([sys.executable,str(ENGINE),*args],capture_output=True,timeout=90)
         if result.returncode or len(result.stdout)>MAX_MSG:
             raise ValueError('local processor did not complete')
         state=json.loads(result.stdout)['state']

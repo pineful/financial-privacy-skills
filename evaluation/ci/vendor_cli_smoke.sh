@@ -24,15 +24,17 @@ mkdir -p claude-home/.config gemini-home/.config
 for profile in claude-home gemini-home; do
   vendor "$profile" "$python" scripts/reversible_file.py setup-local-keys > /dev/null
 done
-vendor claude-home "$claude" mcp add --scope local --transport stdio financial-privacy-local -- "$python" "$broker" serve > /dev/null
+vendor claude-home "$claude" --version
+# Claude's adapter is MCP-free. No registration or credential is used.
+if grep -E '^tools: .*mcp__' .claude/agents/financial-privacy-{mask,restore}.md; then exit 1; fi
+health=$(vendor claude-home "$claude" mcp list 2>&1)
+if grep -F 'financial-privacy-local' <<< "$health"; then exit 1; fi
+printf '%s\n' 'Claude installed; no financial-privacy MCP in its isolated profile (no model).'
 vendor gemini-home "$gemini" mcp add --scope project --transport stdio financial-privacy-local "$python" "$broker" serve --include-tools=mask_job,restore_job > /dev/null
-for client in claude gemini; do
-  if [ "$client" = claude ]; then binary="$claude"; else binary="$gemini"; fi
-  vendor "$client-home" "$binary" --version
-  health=$(vendor "$client-home" "$binary" mcp list 2>&1)
-  grep -E 'financial-privacy-local: .*Connected' <<< "$health" > /dev/null
-  printf '%s: native CLI connected to local stdio broker (no model).\n' "$client"
-done
+vendor gemini-home "$gemini" --version
+health=$(vendor gemini-home "$gemini" mcp list 2>&1)
+grep -E 'financial-privacy-local: .*Connected' <<< "$health" > /dev/null
+printf '%s\n' 'Gemini: native CLI connected to local stdio broker (no model).'
 skills=$(vendor gemini-home "$gemini" skills list 2>&1)
 grep -F 'gemini-mask-financial-pii' <<< "$skills" > /dev/null
 grep -F 'gemini-restore-financial-pii' <<< "$skills" > /dev/null
