@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Strict local verification / 로컬 검증 강화 / ローカル検証の強化
+
+- Block incomplete issued-token sets and incomplete XLSX rows. Reject damaged fixed forms before preparing a minimal payload. Add optional fixed-schema facts, opaque row-order plans and a synthetic-only deadline/receiver regression. No upload is implemented.
+
+- **English:** Add local TXT and values-only XLSX token restoration with multiple independently issued encrypted maps and approval bound to exact result/pair bytes. Keep exact-original restoration separate. Add offline column-name workbook concatenation and opt-in job-ID-only stdio adapters for local Codex, Claude Code, and Gemini CLI. No upload or web chat support; see verification status before enabling any adapter.
+- **한국어:** 로컬에서 발급한 암호화 대조표 여러 개로 가공된 UTF-8 TXT와 단순 XLSX의 토큰을 복원합니다. 결과·대조표 쌍이 승인 후 바뀌면 보류하고, 기존 원본 복원과 구분합니다. 열 이름 기준 오프라인 엑셀 결합과 Codex·Claude Code·Gemini CLI 전용 로컬 중계 구성을 추가합니다. 웹 채팅과 자동 업로드는 지원하지 않습니다.
+- **日本語:** ローカルで発行した複数の暗号化対応表を使い、編集済み UTF-8 TXT または値のみの XLSX の既知のトークンを手元で復元します。従来の元ファイル復元とは別のモードです。列名でのオフライン結合と、Codex・Claude Code・Gemini CLI 向けの手動登録型ローカル連携を追加します。Web チャットや自動アップロードには対応しません。
+
 ## v1.0.0 — Reversible local files / 로컬 파일 가리기·복원 / ローカルファイルのマスキングと復元
 
 - **English:** Adds native Windows x64 operation without WSL2 and reversible masking of simple XLSX workbooks. The review workbook contains visible values only; visible formulas or merged cells place the input on hold. The encrypted per-file map for XLSX contains the entire original. Restore uses the exact masked copy, its map, and the local private key. Human review is required before any external sharing. The Windows CLI and desktop Excel GUI are separate verification targets.

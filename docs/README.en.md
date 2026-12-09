@@ -1,12 +1,22 @@
 # Financial Privacy Skills
 
+## Supported scope
+
+The verified scope is the standalone **local CLI** on Windows and Linux. Appending workbooks by header runs locally without a model. Codex, Claude Code, and Gemini CLI adapters are experimental. Live model dispatch to a named worker, automatic routing from a natural-language request, and vendor egress have not been verified. For sensitive documents, start with the standalone local CLI.
+
+## Safer workflow after practical document review
+
+Keep merge, sort and extraction local. For an approved external step, prepare only fixed-schema workflow facts or opaque row handles; no automatic upload. General masking previews stay local. Missing issued placeholders or required workbook rows block edited-result restoration. Free-form text still needs contextual human review. [Commands and verification scope (Korean)](practical-release-gate.ko.md).
+
 [한국어](../README.md) · [日本語](README.ja.md)
 
 > **Manually review the exact file before any external transfer.** Masking is best-effort. Sensitive information can remain in visible content, filenames, attachments, images, hidden data, or logs. Neither a passing test nor finding zero candidates proves safety, compliance, or authorization. To the extent permitted by law, the software is provided as is, without warranty, and the providers are not responsible for use, omissions, or resulting damages. Never put real customer information into the synthetic demos.
 
+Check the encrypted map before restoring: `python scripts/reversible_file.py check-pair MASKED MAPPING`. Prints only readiness/counts, never original data.
+
 ## Reversible masking on your own computer
 
-The local CLI writes two separate artifacts: a **masked copy for review** and an **encrypted recovery file** (`mapping.age`). It does not call an AI API or upload files. Keep the original, private key, encrypted recovery file, and restored output out of cloud chat, logs, synchronization folders, and workspaces accessible to a hosted agent. If authorized after manual review, send only the masked copy. The CLI assumes a trusted, uncompromised PC and OS; it does not detect malware, protect against memory disclosure, verify sync settings, or enforce OS-level network blocking by default.
+The local CLI writes two separate artifacts: a **masked copy for review** and an **encrypted recovery file** (`mapping.age`). It does not call an AI API or upload files. Keep the original, private key, encrypted recovery file, and restored output out of cloud chat, logs, synchronization folders, and workspaces accessible to a hosted agent. The masked copy is a local review artifact; the supported optional outbound payload is the separately generated minimal projection. The CLI assumes a trusted, uncompromised PC and OS; it does not detect malware, protect against memory disclosure, verify sync settings, or enforce OS-level network blocking by default.
 
 ### Install and try with synthetic files
 
@@ -49,6 +59,11 @@ python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-
 - **Evidence:** synthetic Linux checks include byte-exact recovery, wrong-key or changed-file rejection, and network-attempt testing of the exercised default CLI. Release CI requires both Linux and native Windows CLI checks. See [GitHub Actions](https://github.com/pineful/financial-privacy-skills/actions) for the result on the exact revision. Neither CI nor successful CLI use verifies the Excel desktop UI or your corporate PC configuration. Do not use the CLI on real data until the applicable synthetic self-tests have passed on your own approved PC. See [Korean Windows details](windows-native.ko.md), [reversible format details](reversible-files.ko.md), and [security](../SECURITY.md).
 - **Language limits:** English and Japanese documentation, and fixed Korean/English/Japanese synthetic demos, do not certify arbitrary multilingual PII detection. The free-text detector focuses on Korean; fixed Japanese OCR has a separate narrow scope described below.
 
+## Restoring tokens in a cloud-edited result
+
+Use [the local round-trip guide](cloud-result-local-restore.ko.md) for synthetic edited-result tests, not uploads. Use `plan-result` and `restore-result` to verify the edited result against the original local masked-file/encrypted-map pairs and then restore known tokens locally. The original `restore` command is for byte-exact recovery, not edited results. For a simple column-name Excel merge, use the local merge program instead. [Local Codex, Claude Code and Gemini CLI setup](local-vendor-adapters.md) does not include web chat.
+For the local synthetic XLSX round-trip, run `prepare-result-xlsx` on the local masked copy with its matching encrypted map (`--mapping`). The returned workbook must keep the generated row ID and original field names; row and column reordering is allowed. Do not send the review workbook, mapping or private key using this workflow.
+
 ## Separate synthetic demo and Codex handoff
 
 The standard-library demo uses Python 3.10 or later and requires no API key. Examples:
@@ -59,7 +74,7 @@ python scripts/demo.py mask --lang en --mode token
 python scripts/demo.py restore --job JOB_ID --confirm-synthetic-only
 ```
 
-Replace `JOB_ID` with the result returned by the demo. `minimal` is irreversible; `token` is only a synthetic example and is not the encrypted file workflow above. Try `ko`, `en`, or `ja` with `--lang`. In Codex, review the project configuration before using the masking agent or, for a separate explicit request, the restoration agent. The agents may inspect safe receipts; they must not upload or ingest originals or restore secrets into chat. A model's reply is not evidence of what the app transmitted. See [Codex custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Skills](https://learn.chatgpt.com/docs/build-skills).
+Replace `JOB_ID` with the result returned by the demo. `minimal` is irreversible; `token` is only a synthetic example and is not the encrypted file workflow above. Try `ko`, `en`, or `ja` with `--lang`. In the Codex project, invoke `$mask-financial-pii` or, on a separate explicit request, `$restore-financial-pii`. Each independent request starts a fresh named worker with a separate job ID and output location. Overlap depends on when the client delivers the second request and on available worker slots. If named delegation is unavailable, stop and use the local CLI instead; never hand original files, maps, or keys to a model. A model's reply is not evidence of what the app transmitted. See [Codex custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Skills](https://learn.chatgpt.com/docs/build-skills).
 
 ## Experimental meeting audio
 See the [audio instructions and examples](meeting-audio.ko.md). The separate redact-meeting-audio skill groups spoken digit/letter fragments for review and can replace a human-approved WAV interval with a beep across both channels. It retains a surname only if the boundary was verified. The optional local-ASR CLI can prepare a review-only WAV; the model weights and automatic surname boundary alignment are not bundled. Do not upload recordings or timestamps containing real secrets.
@@ -76,3 +91,6 @@ Use `ko`, `en` or `ja` to choose transcription language. A plain-text local name
 ## Japanese OCR preview
 
 [Local Japanese OCR instructions](japanese-ocr.ko.md) (Korean). Printed horizontal and vertical PNG and single-page PDF are supported in a synthetic fixed-form preview. Output is limited to two allowlisted operational facts. This is not arbitrary Japanese PII detection or redaction; never pass raw OCR output to a cloud model.
+
+### Optional local address policy
+For one-field-per-line UTF-8 TXT notes only, choose `--address-policy mask` (default), `keep` (keep physical address), or `dong` (keep an explicitly written Korean locality prefix through dong, otherwise mask the whole address). This changes only the local review copy and does not expand the outbound schema. Automatic prompt routing in vendor apps has not been verified. [Details and checklist](practical-release-gate.ko.md).

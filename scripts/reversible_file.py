@@ -2,6 +2,7 @@
 
 Never send an original, mapping, identity, or restored file to a model.
 """
+import argparse
 import base64
 import csv
 import hashlib
@@ -16,10 +17,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 from ko_text_review import local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
-from structured_review import field
+from structured_review import field, normalize
 
 MAX_SOURCE = 500_000
 MAX_ARTIFACT = 12_000_000
@@ -135,20 +137,59 @@ def setup():
         raise
     return {'state':'LOCAL_KEYS_READY'}
 
-def offsets_plain(s, extra):
-    out = [(a,b,False) for a,b,_ in local_candidates(s)]
-    if extra:
-        out.extend((a,b,False) for a,b,_ in imported_candidates(s,extra))
-    # Explicit whole-field treatment for JSON-like labels in plain notes.
-    for line in re.finditer(r'(?m)^(?P<key>[^:\r\n：]{1,80})(?P<sep>[:：])[ \t]*(?P<value>[^\r\n]+)',s):
-        k,v=line['key'].strip(),line['value']
-        if (k=='STATUS' and v in {'PARTIAL','RECEIVED','PENDING'}) or (k=='NEXT' and v in {'1400','1500','1600'}):
+ADDRESS_POLICIES = ('mask','keep','dong')
+PHYSICAL_ADDRESS = {normalize(s) for s in (
+    '주소','자택주소','도로명주소','지번주소','고객주소','거주지','배송지','배송주소',
+    '사업장주소','우편주소','address','street address','mailing address')}
+NOTE_FIELD = re.compile(r'(?m)^(?P<key>[^:\r\n：]{1,80})(?P<sep>[:：])[ \t]*(?P<value>[^\r\n]+)')
+DONG_PREFIX = re.compile(
+    r'^(?:[가-힣]{2,15}(?:시|도|군|구)[ \t]+){1,4}'
+    r'[가-힣][가-힣0-9]{0,19}동(?=$|[ \t,])')
+
+
+def offsets_plain(s, extra, address_policy='mask'):
+    if address_policy not in ADDRESS_POLICIES:
+        raise ValueError('unsupported address policy')
+    fields = list(NOTE_FIELD.finditer(s))
+    if address_policy != 'mask':
+        # Do not apply an exception to unlabeled prose or multiline fields.
+        lines = [line for line in s.splitlines() if line.strip()]
+        labels = [normalize(line['key']) for line in fields]
+        if (not lines or len(lines) != len(fields) or not all(labels) or len(set(labels)) != len(labels)
+                or any(NOTE_FIELD.fullmatch(line) is None or line[:1].isspace() for line in lines)):
+            raise ValueError('address exceptions require a one-line-per-field note')
+    exceptions = []
+    whole = []
+    for line in fields:
+        key, value = line['key'].strip(),line['value']
+        a,b = line.span('value')
+        if normalize(key) in PHYSICAL_ADDRESS:
+            if address_policy == 'keep':
+                exceptions.append((a,b))
+                continue
+            if address_policy == 'dong':
+                prefix = DONG_PREFIX.match(value)
+                if prefix:
+                    cutoff = a+prefix.end()
+                    exceptions.append((a,cutoff))
+                    if cutoff < b:
+                        whole.append((cutoff,b,False))
+                    continue
+            whole.append((a,b,False))
+        elif (key=='STATUS' and value in {'PARTIAL','RECEIVED','PENDING'}) or (
+                key=='NEXT' and value in {'1400','1500','1600'}):
             continue
-        if field(k)!='UNKNOWN':
-            out.append((*line.span('value'),False))
+        elif field(key)!='UNKNOWN':
+            whole.append((a,b,False))
         else:
-            out.append((*line.span(),False))
-    return out
+            whole.append((*line.span(),False))
+    # Only suppress the ADDRESS rule inside the requested address field.
+    # Phone, email, and independently reviewed local spans still win.
+    whole.extend((a,b,False) for a,b,kind in local_candidates(s)
+                 if kind != 'ADDRESS_CANDIDATE' or not any(lo<=a and b<=hi for lo,hi in exceptions))
+    if extra:
+        whole.extend((a,b,False) for a,b,_ in imported_candidates(s,extra))
+    return whole
 
 def offsets_json(s, jsonl):
     decoder=json.JSONDecoder(parse_constant=lambda _:(_ for _ in ()).throw(ValueError('invalid JSON literal')))
@@ -253,7 +294,9 @@ def merged_hits(hits):
         else:cooked.append((a,b,quote))
     return cooked
 
-def make_mask(raw,suffix,layout,extra=None):
+def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask'):
+    if address_policy != 'mask' and suffix != '.txt':
+        raise ValueError('address exceptions are TXT-only')
     text=raw.decode('utf-8')
     if '\0' in text or not text.strip():raise ValueError('not UTF-8 text')
     bom=int(text.startswith('\ufeff'));s=text[bom:]
@@ -267,7 +310,7 @@ def make_mask(raw,suffix,layout,extra=None):
         if suffix in ('.md','.markdown') and re.search(r'(?m)^(?:\s*\||[ :|-]*---[ :|-]*\|)',s):
             raise ValueError('Markdown table is not a reversible plain note')
         if bom and extra:raise ValueError('external spans require UTF-8 without BOM')
-        hits=offsets_plain(s,extra)
+        hits=offsets_plain(s,extra,address_policy)
     else:raise ValueError('unsupported default reversible format')
     hits=merged_hits([(a+bom,b+bom,q) for a,b,q in hits])
     if not hits or len(hits)>MAX_SLOTS:
@@ -325,21 +368,23 @@ def make_xlsx_mask(raw, layout):
                     'slots': slots, 'original_workbook': base64.b64encode(raw).decode('ascii')}
 
 
-def mask(path,directory,layout,context):
+def mask(path,directory,layout,context,address_policy='mask',source_sha256=None):
     ext=path.suffix.lower()
     if ext not in SUFFIXES | {'.xlsx'}:raise ValueError('unsupported reversible format')
+    if address_policy != 'mask' and ext != '.txt':raise ValueError('address exceptions are TXT-only')
     if WINDOWS:
         from windows_local_security import require_local, restrict_private
         directory = require_local(directory)
+    raw=read_regular(path,MAX_WORKBOOK if ext == '.xlsx' else MAX_SOURCE)
+    if source_sha256 is not None and (not HEX.fullmatch(source_sha256) or digest(raw)!=source_sha256):
+        raise ValueError('changed staged source')
     pub=recipient(read_regular(config()/'recipient.agepub',4096))
     if ext == '.xlsx':
         if context:raise ValueError('context spans unsupported for workbook')
-        raw=read_regular(path,MAX_WORKBOOK)
         masked,receipt=make_xlsx_mask(raw,layout)
     else:
-        raw=read_regular(path,MAX_SOURCE)
         extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
-        masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra)
+        masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,address_policy=address_policy)
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
@@ -355,7 +400,7 @@ def mask(path,directory,layout,context):
         target.unlink(missing_ok=True)
         directory.rmdir()
         raise
-    result = {'state':'REVIEW_REQUIRED','mapping':'mapping.age','masked':'masked'+ext,'masked_spans':len(receipt['slots'])}
+    result = {'state':('REVIEW_REQUIRED' if address_policy=='mask' else 'LOCAL_ONLY'),'mapping':'mapping.age','masked':'masked'+ext,'masked_spans':len(receipt['slots'])}
     if ext == '.xlsx':
         result['workbook_preview'] = 'VISIBLE_VALUES_ONLY'
     return result
@@ -409,22 +454,87 @@ def restore_bytes(masked,receipt):
         raise ValueError('original mismatch')
     return raw
 
-def restore(masked_path,mapping,output,confirmed):
-    if not confirmed:raise ValueError('explicit local restore required')
+def decrypt_map_bytes(sealed):
     key_path=config()/'identity.agekey'
     # Invoke age with an identity path only after owner, permission and type checks.
     # With separate OS identities, only the restore process can read this path.
     identity=read_regular(key_path,4096,private=True)
     if len([s for s in identity.splitlines() if s.startswith(b'AGE-SECRET-KEY-PQ-')])!=1:
         raise ValueError('native PQ identity required')
-    sealed=read_regular(mapping,MAX_ARTIFACT)
     if not sealed.startswith(b'age-encryption.org/v1\n'):raise ValueError('invalid age envelope')
-    want=json.loads(crypto('age',['--decrypt','--identity',str(key_path)],sealed))
+    return crypto('age',['--decrypt','--identity',str(key_path)],sealed)
+
+
+def decode_receipt(plain):
+    def unique(pairs):
+        out = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError('duplicate receipt fields')
+            out[key] = value
+        return out
+    return json.loads(plain,object_pairs_hook=unique)
+
+
+def restore(masked_path,mapping,output,confirmed):
+    if not confirmed:raise ValueError('explicit local restore required')
+    sealed=read_regular(mapping,MAX_ARTIFACT,private=True)
+    want=decode_receipt(decrypt_map_bytes(sealed))
     raw=restore_bytes(read_regular(masked_path,MAX_ARTIFACT),want)
     # Do not give the original a misleading extension. Filename equality is not required.
     if output.suffix.lower()!=want['suffix']:raise ValueError('restore extension differs')
     write_new(output,raw)
     return {'state':'RESTORED_LOCAL','restored_spans':len(want['slots'])}
+
+def check_pair(masked_path, mapping):
+    """Check the sealed pair locally without showing data or writing an original."""
+    kind = masked_path.suffix.lower()
+    if kind not in SUFFIXES | {'.xlsx'}:
+        raise ValueError('unsupported pair format')
+    masked = read_regular(masked_path, MAX_ARTIFACT)
+    sealed = read_regular(mapping, MAX_ARTIFACT, private=True)
+    plain = decrypt_map_bytes(sealed)
+    receipt = decode_receipt(plain)
+    if not isinstance(receipt,dict) or receipt.get('suffix') != kind:
+        raise ValueError('paired format mismatch')
+    restore_bytes(masked, receipt)  # Independently checks the original hash in memory.
+    paired_slots = len(receipt['slots'])
+    if kind == '.xlsx':
+        # Verify all issued workbook placeholders, not only the archived original.
+        from result_rehydration import inspect_values_book, visible_cells, substitute
+        book = inspect_values_book(masked)
+        try:
+            known = {entry['token']:entry['original'] for entry in receipt['slots']}
+            seen = set()
+            for _, cell in visible_cells(book):
+                if isinstance(cell.value, str):
+                    substitute(cell.value, known, seen)
+            if seen != known.keys():
+                raise ValueError('paired workbook token manifest mismatch')
+        finally:
+            book.close()
+    edited = 'UNSUPPORTED_FORMAT'
+    if kind in {'.txt','.xlsx'}:
+        import result_rehydration
+        def selected(path, limit, private=False):
+            data = masked if path == masked_path else sealed if path == mapping else None
+            if data is None or len(data)>limit:
+                raise ValueError('pair limits')
+            return data
+        # Assess edited-result support with the same already verified bytes.
+        try:
+            result_rehydration.pairs_to_slots([(masked_path,mapping)],kind,
+                SimpleNamespace(read_regular=selected,decrypt_map_bytes=lambda _:plain))
+        except ValueError:
+            edited = 'BLOCKED_FOR_EDITED_RESULT'
+        else:
+            edited = 'PAIR_ELIGIBLE'
+    fingerprint = digest(b'financial-privacy-pair-v1\0' + bytes.fromhex(digest(masked))
+                         + bytes.fromhex(digest(sealed)))
+    return {'state':'PAIR_VERIFIED_LOCAL','issued_tokens':paired_slots,
+            'local_pair_fingerprint':fingerprint,
+            'exact_original_verified':True,'edited_result':edited,
+            'approval_required_for_restore':True}
 
 def main():
     p=SafeArguments(description=__doc__)
@@ -435,21 +545,48 @@ def main():
     m=modes.add_parser('mask');m.add_argument('source',type=Path);m.add_argument('--output-dir',type=Path,required=True)
     m.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
     m.add_argument('--local-context-spans',type=Path)
+    m.add_argument('--expected-source-sha256',help=argparse.SUPPRESS)
+    m.add_argument('--address-policy',choices=ADDRESS_POLICIES,default='mask')
+    c=modes.add_parser('check-pair');c.add_argument('masked',type=Path);c.add_argument('mapping',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
+    entry = modes.add_parser('prepare-result-xlsx')
+    entry.add_argument('masked',type=Path)
+    entry.add_argument('--mapping',required=True,type=Path)
+    entry.add_argument('--output',type=Path,required=True)
+    for action in ('plan-result','restore-result'):
+        entry = modes.add_parser(action)
+        entry.add_argument('result',type=Path)
+        entry.add_argument('--pair', type=Path, nargs=2, action='append', required=True,
+                           metavar=('MASKED','MAPPING'))
+        if action == 'restore-result':
+            entry.add_argument('--approval-digest', required=True)
+            entry.add_argument('--output',type=Path,required=True)
+            entry.add_argument('--confirm-local-restore',action='store_true')
     a=p.parse_args()
     if not WINDOWS:
         os.umask(0o077)
     try:
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
-        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans)
-        else:ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
+        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256)
+        elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
+        elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
+        elif a.cmd=='prepare-result-xlsx':
+            import result_rehydration
+            ans=result_rehydration.prepare_xlsx(a.masked,a.mapping,a.output,SimpleNamespace(read_regular=read_regular,
+                decrypt_map_bytes=decrypt_map_bytes,write_new=write_new))
+        else:
+            import result_rehydration
+            ans=result_rehydration.run(a.result,a.pair,SimpleNamespace(read_regular=read_regular,
+                decrypt_map_bytes=decrypt_map_bytes,write_new=write_new),
+                expected=getattr(a,'approval_digest',None), output=getattr(a,'output',None),
+                confirmed=getattr(a,'confirm_local_restore',False))
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2
     print(json.dumps({**ans,'network_guard':guard}))
-    return 0
+    return 3 if ans['state'] == 'BLOCKED_INCOMPLETE_RESULT' else 0
 
 if __name__=='__main__':
     sys.exit(main())

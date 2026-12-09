@@ -57,6 +57,22 @@ jobs:
           assert r.returncode == -signal.SIGSYS, r.returncode
           PYCONTROL
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_native_reversible_cli.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_safe_projection.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_result_rehydration.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_local_job_broker.py -v
+      - name: Set up Node for unauthenticated local CLI checks
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify vendor CLI registrations without model credentials
+        run: |
+          npm --prefix evaluation/ci/vendor-cli ci --ignore-scripts --no-fund --no-audit
+          vendor="$PWD/evaluation/ci/vendor-cli/node_modules"
+          bash evaluation/ci/vendor_cli_smoke.sh \
+            "$vendor/@anthropic-ai/claude-code-linux-x64/claude" "$vendor/.bin/gemini"
+      - name: Verify practical failure replay without network
+        run: python evaluation/ci/fail_on_network.py python evaluation/ci/practical_gate.py
       - name: Verify 100 encrypted unique file pairs and key separation
         run: python evaluation/ci/reversible_roundtrip.py
       - name: Replay 1000 synthetic cases into an offline mock receiver
@@ -102,6 +118,16 @@ jobs:
           python -m unittest discover -s tests -p test_reversible_xlsx.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_native_reversible_cli.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_result_rehydration.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_local_job_broker.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_address_policy.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_safe_projection.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_merge_xlsx_local.py -v
   required-result:
     name: privacy-synthetic-gate
     if: ${{ always() }}
@@ -113,3 +139,27 @@ jobs:
           LINUX_RESULT: ${{ needs.synthetic-privacy.result }}
           WINDOWS_RESULT: ${{ needs.windows-native.result }}
         run: test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success
+
+  publish-local-cli-v1-1-0:
+    name: Publish v1.1.0 after main verification
+    if: >-
+      ${{ github.event_name == 'push' &&
+          github.repository == 'pineful/financial-privacy-skills' &&
+          github.ref == 'refs/heads/main' &&
+          github.event.before == '15f78664758773d97d25c81fb2b3d76f597e74a4' }}
+    needs: required-result
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout verified source without retained credentials
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Publish the verified main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: '1'
+        run: bash evaluation/ci/publish_local_cli_v1_1_0.sh
