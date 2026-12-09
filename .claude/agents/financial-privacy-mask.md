@@ -8,7 +8,7 @@ hooks:
     - matcher: "Bash"
       hooks:
         - type: command
-          command: 'python "${CLAUDE_PROJECT_DIR}/scripts/claude_local_job.py" gate mask'
+          command: 'python "${CLAUDE_PROJECT_DIR:-.}/scripts/claude_local_job.py" gate mask'
 omitClaudeMd: true
 maxTurns: 4
 ---

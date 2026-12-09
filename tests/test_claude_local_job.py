@@ -54,6 +54,7 @@ class ClaudeLauncher(unittest.TestCase):
             front=agent.split('---',2)[1]
             self.assertIn('tools: Bash',front)
             self.assertIn('PreToolUse:',front)
+            self.assertIn(r'${CLAUDE_PROJECT_DIR:-.}/scripts/',front)
             self.assertIn(f'claude_local_job.py" gate {role}',front)
             self.assertNotIn('mcp__',agent+skill)
             self.assertIn('context: fork',skill)
@@ -125,6 +126,10 @@ class ClaudeLauncher(unittest.TestCase):
         job=json.loads(r.stdout)['job_id']
         jobs=base/'financial-privacy'/'jobs'
         self.assertEqual(self.call_hook('mask','python scripts/claude_local_job.py run mask local '+job).returncode,2)
+        no_hook=self.use('run','mask','cloud',job)
+        self.assertEqual(no_hook.returncode,2)
+        self.assertEqual(json.loads(no_hook.stdout)['reason'],'dispatch-ticket')
+        self.assertFalse((jobs/job/'claimed').exists())
         r=self.dispatch('mask','cloud',job)
         self.assertEqual(r.returncode,0)
         self.assertEqual(json.loads(r.stdout)['storage'],'CLOUD_VM')

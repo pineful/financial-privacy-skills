@@ -236,6 +236,7 @@ def main():
     cloud = a.action.startswith("cloud-") or (a.action=="run" and a.scope=="cloud")
     if not broker.WINDOWS:
         os.umask(0o077)
+    phase = "validate"
     try:
         if a.action=="run" and not broker.JOB.fullmatch(a.job):
             raise ValueError("job identifier required")
@@ -244,13 +245,18 @@ def main():
                 print(CLOUD_WARNING,file=sys.stderr)
                 if not a.accept_cloud_storage:
                     raise ValueError("cloud storage not accepted")
+            phase = "cloud-scope"
             base = cloud_config(create=a.action=="cloud-setup")
         else:
             setup_scope("local")
         if a.action=="run":
+            phase = "job-directory"
             root=broker.job_root()
+            phase = "dispatch-ticket"
             consume(root,a.role,a.scope,a.job)
+            phase = "cloud-approval"
             approved = cloud_record(root,a.role,a.job) if cloud else None
+            phase = "execute"
             answer=broker.run_job(root,OPERATIONS[a.role],{"job_id":a.job},
                                   expected_record_sha256=approved)
             if cloud:
@@ -263,7 +269,8 @@ def main():
         return 0
     except Exception:
         print(json.dumps({"state":"BLOCKED",
-                          **({"storage":"CLOUD_VM","warning":CLOUD_WARNING} if cloud or hosted_hint() else {})},
+                          **({"storage":"CLOUD_VM","warning":CLOUD_WARNING} if cloud or hosted_hint() else {}),
+                          **({"reason":phase} if cloud and a.action=="run" else {})},
                          separators=(",",":")))
         return 2
 
