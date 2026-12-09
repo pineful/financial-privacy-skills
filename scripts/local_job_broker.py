@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import stat
 import subprocess
 import sys
@@ -100,19 +101,48 @@ def stage(root, kind, inputs):
     return {'state':'STAGED_LOCAL','job_id':job}
 
 
+
+def windows_slots(root):
+    """Publish only a complete owner-only slot directory; never expose a half-initialized ACL."""
+    from windows_local_security import check_private, require_local
+    target=require_local(root/'.execution-slots')
+    try:
+        return protected(target)
+    except ValueError:
+        if target.exists() or target.is_symlink():
+            # An existing malformed or non-private directory is not ours to change.
+            raise
+    # The containing jobs root has already passed the private ACL check.
+    # Build privately under that same NTFS directory; rename keeps object ACLs.
+    staging=protected(root/('.slot-init-'+secrets.token_hex(16)),create=True)
+    try:
+        for i in range(4):
+            write_new(staging/f'{i}.lock',b'.')
+            check_private(staging/f'{i}.lock')
+        try:
+            os.rename(staging,target)
+        except FileExistsError:
+            # A concurrent initializer already published the complete directory.
+            pass
+        return protected(target)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging)
+
+
 @contextmanager
 def execution_slot(root):
     """A nonblocking four-slot limit shared by cooperating launcher processes."""
     with trace_step('slot-directory'):
-        slots = protected(root/'.execution-slots',create=True)
+        slots = windows_slots(root) if WINDOWS else protected(root/'.execution-slots',create=True)
     for index in range(4):
         path = slots/f'{index}.lock'
-        with trace_step('slot-init'):
-            try:
-                write_new(path,b'.')
-            except FileExistsError:
-                pass
-            # Both the containing directory and the lock files are owner-only.
+        if not WINDOWS:
+            with trace_step('slot-init'):
+                try:
+                    write_new(path,b'.')
+                except FileExistsError:
+                    pass
         if WINDOWS:
             with trace_step('slot-acl'):
                 from windows_local_security import check_private, require_local

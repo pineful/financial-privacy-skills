@@ -82,6 +82,16 @@ class LocalJobBroker(unittest.TestCase):
             self.assertNotIn('SYNTHETIC-PRIVATE',(self.priv/job/'result'/'masked.txt').read_text())
         self.assertEqual(self.state(self.rpc([self.mask(a)])[1]),'BLOCKED')
 
+    @unittest.skipUnless(WIN,'regression for initial Windows ACL publication')
+    def test_windows_two_requests_share_first_use_private_slots(self):
+        jobs=[self.stage(i) for i in range(4)]
+        self.assertFalse((self.priv/'.execution-slots').exists())
+        responses=self.rpc([self.mask(job) for job in jobs])
+        self.assertEqual([self.state(v) for v in responses.values()],['REVIEW_REQUIRED']*4)
+        slots=self.priv/'.execution-slots'
+        self.assertEqual({p.name for p in slots.iterdir()},{f'{i}.lock' for i in range(4)})
+        self.assertFalse(list(self.priv.glob('.slot-init-*')))
+
     def test_bound_restore_roundtrip_returns_only_safe_status(self):
         job=self.stage(0)
         self.assertEqual(self.state(self.rpc([self.mask(job)])[1]),'REVIEW_REQUIRED')
