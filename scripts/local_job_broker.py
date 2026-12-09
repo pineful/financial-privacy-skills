@@ -28,6 +28,7 @@ TRACE_TYPES = (PermissionError, FileExistsError, FileNotFoundError, OSError,
 TRACE_PHASES = {
     'validate','record','scope','slot-directory','slot-init','slot-acl','slot-stat',
     'slot-open','slot-verify','slot-acquire','slot-close','claim','engine','engine-receipt',
+    'hook-validate','hook-scope','hook-ticket',
 }
 
 

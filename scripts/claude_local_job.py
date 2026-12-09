@@ -56,16 +56,19 @@ def approval_file(root,job):
 def permit(root,role,scope,job):
     marker=approval_file(root,job)
     wanted={"role":role,"scope":scope,"until":int(time.time())+300}
+    raw=json.dumps(wanted).encode("ascii")
     try:
+        # The Windows private reader maps missing files to a generic hold.
+        # Create the first ticket atomically; only read a proven existing ticket.
+        broker.write_new(marker,raw)
+        return
+    except FileExistsError:
         previous=json.loads(broker.read_regular(marker,256,private=True))
-    except FileNotFoundError:
-        pass
-    else:
-        if (previous.get("role")==role and previous.get("scope")==scope
-                and type(previous.get("until")) is int and int(time.time())<=previous["until"]):
-            return
-        marker.unlink()
-    broker.write_new(marker,json.dumps(wanted).encode("ascii"))
+    if (previous.get("role")==role and previous.get("scope")==scope
+            and type(previous.get("until")) is int and int(time.time())<=previous["until"]):
+        return
+    marker.unlink()
+    broker.write_new(marker,raw)
 
 
 def consume(root,role,scope,job):
@@ -78,6 +81,7 @@ def consume(root,role,scope,job):
 
 
 def guard(role):
+    phase='hook-validate'
     try:
         raw = sys.stdin.buffer.read(broker.MAX_MSG + 1)
         if len(raw)>broker.MAX_MSG:
@@ -85,11 +89,13 @@ def guard(role):
         payload=json.loads(raw)
         if command_allowed(role,payload):
             _,scope,job=payload["tool_input"]["command"].rsplit(" ",3)[-3:]
+            phase='hook-scope'
             setup_scope(scope)
+            phase='hook-ticket'
             permit(broker.job_root(),role,scope,job)
             return 0  # Keep Claude's normal permission checks; do not auto-approve.
-    except (OSError,ValueError,TypeError,RuntimeError,AttributeError):
-        pass
+    except (OSError,ValueError,TypeError,RuntimeError,AttributeError) as exc:
+        broker.trace_failure(phase,exc)
     print(DENIAL,file=sys.stderr)
     if hosted_hint():
         print(CLOUD_WARNING,file=sys.stderr)
