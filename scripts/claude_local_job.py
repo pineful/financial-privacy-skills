@@ -1,5 +1,6 @@
 """Narrow Claude Code adapter: a single staged-job invocation, without MCP."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,26 @@ def approval_file(root,job):
     return broker.protected(root/job)/"claude-dispatch.json"
 
 
+# Owner-only, derived from the exact staged request after explicit Cloud staging.
+# This is not a bearer token or proof against another process running as the owner.
+def cloud_record(root, role, job, *, record_approval=False):
+    directory = broker.protected(root/job)
+    raw = broker.read_regular(directory/"request.json", broker.MAX_MSG, private=True)
+    request = json.loads(raw)
+    if not isinstance(request,dict) or request.get("kind") != (
+        "mask" if role == "mask" else "restore-result"
+    ):
+        raise ValueError("cloud approval operation mismatch")
+    digest = hashlib.sha256(raw).hexdigest()
+    expected = {"v":1,"scope":"cloud","role":role,"job_id":job,"request_sha256":digest}
+    marker = directory/"claude-cloud-approval.json"
+    if record_approval:
+        broker.write_new(marker,json.dumps(expected,sort_keys=True).encode("ascii"))
+    elif json.loads(broker.read_regular(marker,512,private=True)) != expected:
+        raise ValueError("cloud staging approval mismatch")
+    return digest
+
+
 def permit(root,role,scope,job):
     marker=approval_file(root,job)
     wanted={"role":role,"scope":scope,"until":int(time.time())+300}
@@ -92,7 +113,11 @@ def guard(role):
             phase='hook-scope'
             setup_scope(scope)
             phase='hook-ticket'
-            permit(broker.job_root(),role,scope,job)
+            root = broker.job_root()
+            if scope == "cloud":
+                phase='hook-cloud-approval'
+                cloud_record(root,role,job)
+            permit(root,role,scope,job)
             return 0  # Keep Claude's normal permission checks; do not auto-approve.
     except (OSError,ValueError,TypeError,RuntimeError,AttributeError) as exc:
         broker.trace_failure(phase,exc)
@@ -172,6 +197,8 @@ def cloud_stage(args, base):
     job = answer.get("job_id","")
     if not isinstance(job,str) or not broker.JOB.fullmatch(job) or answer.get("state")!="STAGED_LOCAL":
         raise ValueError("unexpected staging receipt")
+    role = "mask" if args.action == "cloud-stage-mask" else "restore"
+    cloud_record(broker.job_root(),role,job,record_approval=True)
     return {"state":"CLOUD_STAGED","job_id":job}
 
 
@@ -223,7 +250,9 @@ def main():
         if a.action=="run":
             root=broker.job_root()
             consume(root,a.role,a.scope,a.job)
-            answer=broker.run_job(root,OPERATIONS[a.role],{"job_id":a.job})
+            approved = cloud_record(root,a.role,a.job) if cloud else None
+            answer=broker.run_job(root,OPERATIONS[a.role],{"job_id":a.job},
+                                  expected_record_sha256=approved)
             if cloud:
                 answer={**answer,"storage":"CLOUD_VM","warning":CLOUD_WARNING}
                 if answer["state"]=="RESTORED_LOCAL":

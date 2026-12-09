@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 import errno
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -182,7 +183,7 @@ def execution_slot(root):
     yield False
 
 
-def run_job(root, name, arguments):
+def run_job(root, name, arguments, *, expected_record_sha256=None):
     job=None
     phase='validate'
     try:
@@ -192,7 +193,10 @@ def run_job(root, name, arguments):
         job=candidate
         phase='record'
         d=protected(root/job)
-        record=json.loads(read_regular(d/'request.json',MAX_MSG,private=True))
+        raw=read_regular(d/'request.json',MAX_MSG,private=True)
+        if expected_record_sha256 is not None and hashlib.sha256(raw).hexdigest()!=expected_record_sha256:
+            raise ValueError('approved request bytes changed')
+        record=json.loads(raw)
         phase='scope'
         op=TOOLS[name]
         if record['kind'] != op:

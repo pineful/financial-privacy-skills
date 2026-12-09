@@ -18,6 +18,8 @@
 3. VM에 이미 있는 파일을 승인된 전용 `inputs/` 아래에 배치한 뒤 `python scripts/claude_local_job.py cloud-stage-mask /절대경로 --accept-cloud-storage`로 등록합니다. 등록기는 경로가 전용 영역 안에 있는지 확인하며 업로드하지 않습니다. Claude에는 `/mask-financial-pii cloud JOB_ID`만 줍니다.
 4. 복원은 `cloud-plan-result 결과 --pair 가린사본 대조표 --accept-cloud-storage`로 계획을 검토하고, `cloud-stage-restore 결과 --pair 가린사본 대조표 --approval-digest DIGEST --accept-cloud-storage --confirm-cloud-restore`로 별도 승인합니다. 위 명령들은 모두 같은 `python scripts/claude_local_job.py`에 붙입니다. 이후 `/restore-financial-pii cloud JOB_ID`로 실행합니다. 결과는 VM의 비공개 작업 폴더에만 저장합니다.
 
+Cloud 등록 명령이 작업 ID·작업 종류·정확한 요청 바이트에 묶인 승인 기록을 VM 안에 생성합니다. 서브에이전트에는 작업 ID만 전달합니다. 이전 버전에서 발급받은 Cloud 작업표는 이번 버전에서 다시 등록해야 합니다. 복원은 여전히 별도 계획 검토와 승인이 필요합니다.
+
 ## 정확히 보장하는 범위
 
 - 포크된 서브에이전트에 Bash만 노출하고, 검토한 프로젝트 훅은 오직 지정 역할·작업 ID의 정확한 명령만 허용합니다. 실행기도 훅의 일회성 표가 없으면 작업하지 않습니다. 훅은 일반 도구 권한·승인 절차를 우회하지 않습니다. **Claude 훅은 OS 수준 보안 격리가 아닙니다.** 모델과 동일 OS 계정의 다른 셸·도구 권한까지 격리해야 하는 실무라면 별도 권한으로 처리기를 격리하거나 독립 CLI를 사용하세요.
@@ -29,10 +31,10 @@
 
 Claude Code calls scoped Python through a dedicated subagent; no MCP registration is required. Trust the reviewed repository in a local Claude Code session, set up Python and age 1.4, stage an eligible file locally, then pass only the opaque job ID to `/mask-financial-pii`. Restoration requires its own reviewed plan and staged ID; use `/restore-financial-pii`. Only a successful guard issues the short-lived launch ticket. A hook is not OS isolation.
 
-For Claude Code Cloud, first tell the user the file is already hosted, that the separate key, encrypted mapping and restored file stay on the same VM, and that they may disappear when the VM expires. Do not copy PC keys or files there. With explicit approval, run `cloud-setup` and the staging commands documented above with `--accept-cloud-storage`, and use `/mask-financial-pii cloud JOB_ID` or `/restore-financial-pii cloud JOB_ID`. State reports are not export authorizations. Live authenticated Claude Code and a hosted VM have not been validated.
+For Claude Code Cloud, first tell the user the file is already hosted, that the separate key, encrypted mapping and restored file stay on the same VM, and that they may disappear when the VM expires. Do not copy PC keys or files there. With explicit approval, run `cloud-setup` and the staging commands documented above with `--accept-cloud-storage`, and use `/mask-financial-pii cloud JOB_ID` or `/restore-financial-pii cloud JOB_ID`. Cloud staging binds consent to the exact staged request, job ID, and operation. Older Cloud jobs must be re-staged; never append approval text to a slash command. State reports are not export authorizations. Live authenticated Claude Code and a hosted VM have not been validated.
 
 ## 日本語
 
 Claude Code は専用サブエージェントから限定された Python コマンドを呼び出します。MCP の登録は不要です。信頼したローカルプロジェクトで Python と age 1.4 を準備し、ファイルを事前登録してから `/mask-financial-pii` にジョブ ID だけを渡します。復元は別途計画を確認・承認してから `/restore-financial-pii` で行います。フックが実行されない場合は処理を中止します。フックは OS の隔離機能ではありません。
 
-Cloud では原本がすでにクラウドにあり、鍵・暗号化対応表・復元結果も同じ VM 内に保持されます。VM が失効すると失われる可能性があります。明示的な同意を得てから上記手順の `--accept-cloud-storage` と `cloud JOB_ID` を使用してください。端末の鍵やファイルを移送しません。認証済みの Claude Code と実際のホスト VM での動作は未検証です。
+Cloud では原本がすでにクラウドにあり、鍵・暗号化対応表・復元結果も同じ VM 内に保持されます。VM が失効すると失われる可能性があります。明示的な同意を得てから上記手順の `--accept-cloud-storage` と `cloud JOB_ID` を使用してください。承認は VM 内のジョブ ID・処理種別・依頼データに紐付けます。旧版で登録した Cloud ジョブは再登録してください。端末の鍵やファイルを移送しません。認証済みの Claude Code と実際のホスト VM での動作は未検証です。

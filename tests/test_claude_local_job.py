@@ -148,6 +148,37 @@ class ClaudeLauncher(unittest.TestCase):
         self.assertNotIn('MOCK-CLOUD',r.stdout+r.stderr)
         self.assertNotIn(str(base),r.stdout+r.stderr)
 
+    @unittest.skipIf(WIN,'the simulated hosted VM uses POSIX owner permissions')
+    def test_cloud_approval_cannot_be_inherited_copied_or_reused_after_request_edit(self):
+        self.need_age()
+        flag='--accept-cloud-storage'
+        self.assertEqual(self.use('cloud-setup',flag).returncode,0)
+        base=self.home/'.financial-privacy-claude-cloud'
+        src=base/'inputs'/'a.txt'
+        src.write_text('계좌번호: MOCK-APPROVAL-02\n',encoding='utf8')
+        # An otherwise valid job from the bare broker has no Cloud approval.
+        legacy=self.py(SCRIPTS/'local_job_broker.py','stage-mask',src,
+                       env={**self.env,'XDG_CONFIG_HOME':str(base)})
+        unapproved=json.loads(legacy.stdout)['job_id']
+        staged=self.use('cloud-stage-mask',src,flag)
+        approved=json.loads(staged.stdout)['job_id']
+        root=base/'financial-privacy'/'jobs'
+        def gate(role,job):
+            return self.call_hook(role,f'python scripts/claude_local_job.py run {role} cloud {job}')
+        self.assertEqual(gate('mask',unapproved).returncode,2)
+        self.assertEqual(gate('restore',approved).returncode,2)
+        marker='claude-cloud-approval.json'
+        shutil.copy2(root/approved/marker,root/unapproved/marker)
+        self.assertEqual(gate('mask',unapproved).returncode,2)
+        self.assertEqual(gate('mask',approved).returncode,0)
+        request=root/approved/'request.json'
+        request.write_bytes(request.read_bytes()+b' ')
+        self.assertEqual(self.use('run','mask','cloud',approved).returncode,2)
+        self.assertEqual(gate('mask',approved).returncode,2)
+        for job in (approved,unapproved):
+            self.assertFalse((root/job/'claimed').exists())
+            self.assertFalse((root/job/'result').exists())
+
     def test_four_process_slots_not_per_broker(self):
         self.need_age()
         setup=self.py(SCRIPTS/'reversible_file.py','setup-local-keys')
