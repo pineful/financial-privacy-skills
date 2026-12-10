@@ -174,3 +174,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_PROMPT_DISABLED: '1'
         run: bash evaluation/ci/publish_local_cli_v1_1_0.sh
+
+  publish-local-cli-v1-2-0:
+    name: Publish v1.2.0 from the checked merge
+    if: >-
+      ${{ github.event_name == 'push' &&
+          github.repository == 'pineful/financial-privacy-skills' &&
+          github.ref == 'refs/heads/main' &&
+          github.event.before == 'e6788128829ae5e504ba25a08a582cfd67d06659' }}
+    needs: required-result
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the tested merge without retained credentials
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Publish only the authorized release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = 'e6788128829ae5e504ba25a08a582cfd67d06659'
+          test "$(git rev-parse HEAD^2^)" = '0534a2153947250afafcf0a971f20f95baf9d660'
+          git diff --quiet HEAD HEAD^2
+          if gh release view v1.2.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.2.0" --jq '.object.sha')" = "$GITHUB_SHA"
+            test "$(gh release view v1.2.0 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
+            exit 0
+          fi
+          gh release create v1.2.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'v1.2.0 · Python-first privacy / 로컬 개인정보 가리기·복원' --notes-file evaluation/ci/release-v1.2.0.md --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.2.0" --jq '.object.sha')" = "$GITHUB_SHA"
+          test "$(gh release view v1.2.0 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
