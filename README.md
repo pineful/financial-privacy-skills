@@ -1,5 +1,25 @@
 # Financial Privacy Skills · 금융정보 가리기·복원
 
+## 기본 실행: Python으로 처리
+
+`python scripts/privacy.py --help`에서 통합 명령을 확인하세요. 기존 명령도 그대로 동작합니다.
+
+```text
+python scripts/privacy.py setup-local-keys
+python scripts/privacy.py mask INPUT --output-dir REVIEW_DIR
+python scripts/privacy.py mask-prompt PROMPT.txt --output-dir PROMPT_REVIEW_DIR
+python scripts/privacy.py check-pair MASKED MAPPING
+python scripts/privacy.py restore MASKED MAPPING --output OUTPUT --confirm-local-restore
+```
+
+설치와 키 관리 방법은 [로컬 파일 가리기·복원 안내](docs/reversible-files.ko.md)를 따르세요. 결과 복원은 [별도 계획·승인](docs/cloud-result-local-restore.ko.md)이 필요합니다. 이 스킬은 마스킹·대조표 검사·복원까지만 담당하며, 모델·MCP·서브에이전트나 로그인은 필요하지 않습니다. 엑셀 결합·요약·비교 같은 업무 요청의 실행은 이 스킬을 호출하는 쪽이 맡습니다. 호출하는 쪽에서 복합 작업을 조율할 때만 서브에이전트를 선택적으로 사용할 수 있습니다. 모델에 보낼 내용은 별도로 생성한 최소 입력을 검토하고 승인한 뒤에만 전달합니다. 작업을 나눈다고 파일 접근이 차단되는 것은 아닙니다. 클라우드 컴퓨터에서 이 명령을 실행하면 파일과 결과는 이미 그 클라우드 환경에 있으므로, PC에서 업로드하기 전 가리는 방식과 다릅니다.
+
+### AI에 보내기 전과 결과가 돌아온 뒤
+
+1. **보내기 전:** 파일뿐 아니라 개인정보가 들어갈 수 있는 프롬프트도 로컬 UTF-8 TXT로 준비해 `mask-prompt`로 먼저 가립니다. 요청 문장을 모델로 분석하지 않고, 정해진 로컬 규칙과 사용자가 제공한 검증된 탐지 위치만 적용합니다. 한국어로 읽은 전화번호, 은행 계좌 패턴, 주민·외국인 등록번호 후보, 이름·주소 후보를 검사합니다. 예외적으로 회사 내부에서만 쓰는 별칭이나 코드명은 `--local-sensitive-terms TERMS.txt`로 한 줄에 하나씩 로컬 목록을 지정할 수 있습니다. 알 수 없는 필드는 보수적으로 가리고, 탐지가 0건이면 전송본을 만들지 않습니다. 반복 표기·띄어쓰기 변형·미등록 별칭은 누락될 수 있으므로 자동 전송하지 않습니다. 지원되는 형식과 탐지 범위를 확인하고, 실제로 보낼 가린 문장·첨부·파일명을 사람이 검사합니다. 스킬이 전송 버튼을 누르거나 전송을 허가하지 않습니다. 이미 모델 채팅에 입력하거나 첨부한 원본을 이 스킬로 소급해서 보호할 수 없습니다.
+2. **AI 작업:** 호출자가 별도로 검토·승인한 입력만 모델에 전달합니다. 지시를 해석하고 병합·요약하는 일은 호출자와 모델의 몫입니다. 원본, 대조표, 키는 넘기지 않습니다.
+3. **돌아온 뒤:** 승인한 결과 파일과 로컬 대조표를 확인해 결과 속 토큰을 로컬에서 복원합니다. 가공된 결과의 구조를 보존합니다. 의도적으로 빠진 값은 만들지 않고, 알 수 없는 토큰이나 행·열 불일치는 보류합니다.
+
 ## 공개 지원 범위
 
 검증 범위는 Windows·Linux에서 직접 실행하는 **로컬 CLI**입니다. 같은 열 이름의 엑셀 결합은 모델 없이 로컬에서 처리합니다. Codex·Claude Code·Gemini CLI 어댑터는 실험용입니다. 모델이 스킬과 전용 작업자를 실제로 호출하는지, 한 줄 요청으로 자동 연결되는지, 벤더에 무엇이 전송되는지는 검증되지 않았습니다. 중요한 문서는 검증된 독립 로컬 CLI부터 사용하세요.
@@ -8,7 +28,7 @@
 
 [피드백별 릴리스 테스트 체크리스트](evaluation/ci/release-checklist.ko.md)에서 합격 기준과 검증 범위를 확인하세요. 주소 예외는 [로컬 TXT 검토본](docs/practical-release-gate.ko.md#주소-예외-로컬-txt-검토본-전용)에만 적용됩니다.
 
-열 결합·정렬·텍스트 추출은 로컬에서 처리합니다. 외부 처리용 후보는 고정 서식의 두 허용값 또는 셀 내용이 없는 행 ID만 만들며 자동 전송하지 않습니다. 일반 가리기 결과는 로컬 검토본이며 안전한 전송을 보장하지 않습니다. 가공 결과의 발급 토큰이나 필수 행이 하나라도 누락되면 복원하지 않습니다. [실행 방법과 검증 범위](docs/practical-release-gate.ko.md).
+열 결합·정렬·텍스트 추출은 로컬에서 처리합니다. 외부 처리용 후보는 고정 서식의 두 허용값 또는 셀 내용이 없는 행 ID만 만들며 자동 전송하지 않습니다. 일반 가리기 결과는 로컬 검토본이며 안전한 전송을 보장하지 않습니다. 가공 결과 복원은 기본적으로 토큰·필수 행 누락을 보류합니다. [의도적 제외를 별도로 검토한 경우](docs/cloud-result-local-restore.ko.md#행이나-열을-의도적으로-제외한-결과-복원)에는 남은 토큰만 복원합니다. [실행 방법과 검증 범위](docs/practical-release-gate.ko.md).
 
 한국어 | [English](docs/README.en.md) | [日本語](docs/README.ja.md)
 
@@ -41,7 +61,7 @@
 3. Codex에서 사용하려면 사용자의 환경에서 프로젝트를 열고 프로젝트 설정과 `.codex/agents/`, `.agents/skills/`를 검토합니다. 프로젝트 신뢰 정책에 맞게 실행합니다. [커스텀 서브에이전트](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [스킬 안내](https://learn.chatgpt.com/docs/build-skills).
 4. 개발자용 전체 검수(별도 의존성 필요): `python -m unittest discover -s tests -v`. Codex 설정을 설치해도 **파일 접근 차단이나 별도 실행 권한이 자동 설정되지 않습니다.**
 
-## Codex에서 스킬로 시작하기
+## 실험 기능: Codex에서 명시적으로 스킬 시험하기
 
 저장소의 프로젝트에서 `$mask-financial-pii`와 `$restore-financial-pii`로 각각 시작합니다. 독립 요청이 추가되면 같은 작업자에게 넘기지 않고 새 전용 서브에이전트를 띄웁니다. 작업 ID와 로컬 출력 위치는 요청마다 분리합니다. 고유한 요청을 진행 중에 수신할 수 있는지와 동시 실행 한도는 Codex 클라이언트에 달려 있습니다. 별도 요청 전달을 지원하지 않는 화면에서 즉시 병렬 실행을 보장하지 않습니다. 전용 에이전트를 시작할 수 없으면 인라인 처리를 하지 않고 로컬 CLI를 안내합니다. 실제 파일과 키는 모델 접근 가능 위치에 두지 마세요.
 

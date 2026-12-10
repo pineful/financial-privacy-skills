@@ -293,7 +293,7 @@ def pairs_to_slots(pairs, limit, reversible):
     return slots, sorted(exact_pairs), positions, row_ids
 
 
-def render_result(raw, kind, slots, emit, positions, row_ids):
+def render_result(raw, kind, slots, emit, positions, row_ids, *, allow_omissions=False):
     seen = set()
     fragments = {piece for token in slots for piece in token.split('_')[1:3]}
     if kind == '.txt':
@@ -303,7 +303,7 @@ def render_result(raw, kind, slots, emit, positions, row_ids):
         data = substitute(source, slots, seen, fragments).encode('utf-8')
         if len(data) > MAX_RENDERED_TEXT:
             raise ValueError('rendered result bounds')
-        return seen, data if emit else None
+        return seen, data if emit else None, set()
     from openpyxl import Workbook
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
     source = inspect_values_book(raw)
@@ -332,7 +332,7 @@ def render_result(raw, kind, slots, emit, positions, row_ids):
                 if not isinstance(ref,str) or not HANDLE_RE.fullmatch(ref) or ref not in row_ids or ref in used_rows:
                     raise ValueError('unknown, missing or repeated row handle')
                 used_rows.add(ref)
-        if used_rows != row_ids:
+        if not allow_omissions and used_rows != row_ids:
             raise ValueError('the result does not contain every original row')
         restored_text = 0
         for sheet, cell in visible_cells(source):
@@ -358,12 +358,13 @@ def render_result(raw, kind, slots, emit, positions, row_ids):
             dest.save(out)
             if out.tell() > MAX_XLSX_BYTES:
                 raise ValueError('rendered workbook bounds')
-        return seen, out.getvalue() if emit else None
+        return seen, out.getvalue() if emit else None, used_rows
     finally:
         source.close()
 
 
-def run(result, pairs, reversible, *, expected=None, output=None, confirmed=False):
+def run(result, pairs, reversible, *, expected=None, output=None, confirmed=False,
+        allow_omissions=False):
     kind = result.suffix.lower()
     if kind not in ALLOWED or (output and output.suffix.lower() != kind):
         raise ValueError('unsupported result format')
@@ -371,13 +372,20 @@ def run(result, pairs, reversible, *, expected=None, output=None, confirmed=Fals
         raise ValueError('explicit local approval required')
     raw = reversible.read_regular(result, MAX_XLSX_BYTES if kind == '.xlsx' else MAX_TEXT_BYTES)
     slots, exact_pairs, positions, row_ids = pairs_to_slots(pairs, kind, reversible)
-    serialized = json.dumps(['financial-privacy-result-plan-v2', kind, digest(raw), exact_pairs],
+    # The strict-v2 digest remains backward compatible. A strict plan cannot
+    # be replayed with omissions allowed, nor the reverse.
+    policy = 'financial-privacy-result-plan-v3-reviewed-omissions' if allow_omissions \
+        else 'financial-privacy-result-plan-v2'
+    serialized = json.dumps([policy, kind, digest(raw), exact_pairs],
                             separators=(',',':')).encode('ascii')
     approval = digest(serialized)
     if output is not None and not hmac.compare_digest(approval, expected):
         raise ValueError('result changed since approval')
-    present, rendering = render_result(raw, kind, slots, output is not None, positions, row_ids)
-    if present != slots.keys():
+    present, rendering, used_rows = render_result(
+        raw, kind, slots, output is not None, positions, row_ids, allow_omissions=allow_omissions)
+    if not present:
+        raise ValueError('no issued tokens to restore')
+    if not allow_omissions and present != slots.keys():
         # Omission is a failed plan, not consent to create an incomplete result.
         missing = len(slots) - len(present)
         if output is None and present:
@@ -389,6 +397,11 @@ def run(result, pairs, reversible, *, expected=None, output=None, confirmed=Fals
         'input_pairs': len(exact_pairs), 'matched_tokens': len(present),
         'omitted_tokens': len(slots) - len(present),
     }
+    if allow_omissions:
+        report['completion_policy'] = 'REVIEWED_OMISSIONS'
+        if kind == '.xlsx':
+            report['matched_rows'] = len(used_rows)
+            report['omitted_rows'] = len(row_ids - used_rows)
     if output is None:
         report['approval_digest'] = approval
     else:

@@ -1,6 +1,7 @@
 ---
 name: mask-financial-pii
 description: Claude의 로컬 전용 금융정보 가리기. 사용자가 명시적으로 가리기를 요청하고 로컬 작업표만 제시할 때 대상이며 웹 채팅이나 클라우드 작업에는 사용하지 않는다.
+disable-model-invocation: true
 context: fork
 agent: financial-privacy-mask
 background: true

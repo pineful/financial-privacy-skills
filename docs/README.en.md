@@ -1,12 +1,18 @@
 # Financial Privacy Skills
 
+## Python first
+
+Run `python scripts/privacy.py --help` from the repository root. Use `mask`, `check-pair`, and separately confirmed `restore` for reversible files. Keep workbook merging, summarizing and comparison in the caller’s workflow, not in this privacy layer. The existing commands and key/approval requirements are unchanged. No model, subagent, MCP, or login is required. Use optional subagents only to coordinate genuinely model-dependent work, with separately reviewed and authorized minimal inputs. A subagent does not isolate files or keys. Running the CLI on a cloud host means those files are already in that environment; it is not pre-upload masking on your PC.
+
+For a prompt written in a local UTF-8 TXT file, use `mask-prompt` **before submission**. It does not send or interpret the request. This is a local review copy, and no candidates is not permission to transmit. Korean rules cover selected names, spoken phone digits, account patterns, addresses and resident-number candidates. An optional local `--local-sensitive-terms TERMS.txt` file, one exact term per line, handles private aliases and internal identifiers. An already submitted prompt cannot be retroactively protected.
+
 ## Supported scope
 
 The verified scope is the standalone **local CLI** on Windows and Linux. Appending workbooks by header runs locally without a model. Codex, Claude Code, and Gemini CLI adapters are experimental. Live model dispatch to a named worker, automatic routing from a natural-language request, and vendor egress have not been verified. For sensitive documents, start with the standalone local CLI.
 
 ## Safer workflow after practical document review
 
-Keep merge, sort and extraction local. For an approved external step, prepare only fixed-schema workflow facts or opaque row handles; no automatic upload. General masking previews stay local. Missing issued placeholders or required workbook rows block edited-result restoration. Free-form text still needs contextual human review. [Commands and verification scope (Korean)](practical-release-gate.ko.md).
+Keep merge, sort and extraction local. For an approved external step, prepare only fixed-schema workflow facts or opaque row handles; no automatic upload. General masking previews stay local. Missing issued placeholders or required workbook rows block edited-result restoration by default. For an intentionally filtered result, explicitly plan and approve `--allow-omissions` to restore only verified surviving tokens. Retained XLSX tokens must still match their original opaque row handle and header. Free-form text still needs contextual human review. [Commands and verification scope (Korean)](practical-release-gate.ko.md).
 
 [한국어](../README.md) · [日本語](README.ja.md)
 
