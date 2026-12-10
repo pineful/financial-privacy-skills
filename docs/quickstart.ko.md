@@ -1,0 +1,57 @@
+# 개인정보 가리기·복원 사용 안내
+
+## 1. 먼저 실행 위치를 고릅니다
+
+- **실제 자료:** 동기화되지 않는 내 PC 폴더와 로컬 터미널을 사용하세요. Windows x64(WSL 불필요)와 Linux에서 검증했습니다. 원본이나 원문 프롬프트를 모델에게 먼저 첨부하거나 붙여 넣으면 이 도구로 되돌릴 수 없습니다.
+- **클라우드 컴퓨터·웹 작업 공간:** 파일이 그 작업 공간에 있다면 이미 클라우드에 있습니다. 로컬 CLI와 같은 명령을 실행해도 PC에서 업로드하기 전 가리는 것과 다릅니다. 이 안내의 클라우드 데모는 합성 자료만 사용합니다.
+- **서브에이전트:** 기본 경로는 Python입니다. 모델, 로그인, MCP, 서브에이전트가 필요하지 않습니다. 서브에이전트는 호출자가 복합 작업을 나눌 때만 선택적으로 사용하며, 파일이나 키의 접근을 차단하지 않습니다. Codex·Claude Code·Gemini CLI의 기존 작업 ID 어댑터는 별도 실험 기능입니다. 자동 스킬 호출이나 웹 채팅의 사전 가리기는 지원한다고 가정하지 마세요.
+
+## 2. 설치와 첫 합성 시험
+
+공개 릴리스의 ZIP을 풀거나 해당 태그를 체크아웃하고 저장소 루트에서 실행합니다. Python 3.12와 [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0)의 `age`, `age-keygen`을 준비해 PATH에 넣습니다. Windows에서는 아래 `python`을 `py -3.12`로 바꿔도 됩니다. 자세한 사항: [Windows](windows-native.ko.md) · [로컬 키](reversible-files.ko.md).
+
+```text
+python -m pip install -r requirements-reversible.txt
+age --version
+python scripts/privacy.py --help
+python -m unittest discover -s tests -p "test_final_python_samples.py" -v
+```
+
+이 검사는 필요한 프로그램이 없으면 건너뛸 수 있습니다. 로그에서 테스트가 실제 실행됐는지 확인하고 `skipped`를 통과로 보지 마세요. [최종 합성 시험 범위](../evaluation/ci/final-python-samples.ko.md).
+
+## 3. 무엇을 하려는지에 따라 경로를 고릅니다
+
+### A. 보내기 전 검토 또는 원본과 정확히 같은 파일 복구
+
+새 합성 UTF-8 파일 `memo.txt`에 `고객명: 가상이나 / 이메일: demo@example.invalid`를 넣어 시작합니다. 아래 출력 경로는 아직 존재하지 않는 이름을 사용하세요.
+
+```text
+python scripts/privacy.py setup-local-keys
+python scripts/privacy.py mask-prompt memo.txt --output-dir prompt-review
+python scripts/privacy.py check-pair prompt-review/masked.txt prompt-review/mapping.age
+python scripts/privacy.py restore prompt-review/masked.txt prompt-review/mapping.age --output recovered.txt --confirm-local-restore
+```
+
+문서 자체는 `mask`를 사용합니다. 명확한 열 제목이 있는 단순 Excel 표는 `python scripts/privacy.py mask sample.xlsx --output-dir review --layout columns`로 시험할 수 있습니다. `check-pair`는 짝을 검사할 뿐 전송 허가를 내리지 않습니다. `restore`는 편집하지 않은 가림 사본으로 원본을 복구합니다. 공개키로 파일별 대조표를 암호화하고, 복원할 때는 대응하는 개인키가 필요합니다. 파일명으로 키를 만들지 않습니다. 대조표(특히 원본 전체를 암호화해 담는 XLSX 대조표)와 개인키, 복원본은 모델이나 채팅에 보내지 않습니다.
+
+로컬 작업 요청 예시: “내 PC에 있는 합성 메모를 Python으로 가리고 검토본만 만들어줘. 전송은 하지 말고 원문과 토큰을 채팅에 출력하지 마.” **이 문장은 사용 의도를 표현하는 예시입니다.** 자동 실행이나 대화에 담긴 민감정보의 차단을 보장하지 않습니다. 중요한 자료는 위 명령을 로컬 터미널에서 직접 실행하세요.
+
+### B. Excel을 합치는 등 모델이 필요 없는 작업
+
+명확한 단일 시트 표를 열 이름 기준으로 이어 붙이는 작업은 [별도 로컬 결합 명령](cloud-result-local-restore.ko.md#파일을-단순히-결합할-때)을 사용합니다. 마스킹 스킬은 결합·요약·비교를 해석하거나 실행하지 않습니다.
+
+로컬 작업 요청 예시: “이 폴더의 합성 XLSX를 같은 열 이름끼리 합쳐 새 파일로 만들어줘. 모델에 파일을 업로드하지 말고 로컬 결합 명령만 실행해줘.”
+
+### C. 가공 결과에 남은 식별자 복원
+
+이 왕복 예제는 **합성 파일 또는 조직이 별도로 승인·검수한 최소 입력**으로만 진행합니다. 일반 마스킹 검토본은 전송용으로 보증하지 않습니다. 실제 업무에 사용할 때는 [최소 전송 경로](practical-release-gate.ko.md)를 먼저 확인하세요.
+
+가공 도구에 주는 합성 프롬프트 예시: “이 표에서 상태가 ‘완료’인 행만 남기고 상태순으로 정렬해줘. 원래 열 제목과 각 행의 `__FP_ROW_ID__`를 유지하고, `ZPRIV2_` 토큰을 수정·복제하거나 다른 셀로 옮기지 마.”
+
+XLSX는 가공 전 `reversible_file.py prepare-result-xlsx`로 각 행의 식별자를 준비합니다. 돌아온 파일에는 `privacy.py plan-result`로 원래 가림 사본·대조표 쌍을 지정합니다. 기본은 엄격 검사이며, 누락이 작업 의도에 맞는지 확인한 경우에만 계획과 복원 양쪽에서 `--allow-omissions`를 사용합니다. 승인 해시를 사용해 `restore-result`를 실행하면 살아남은 정상 토큰만 복원하고, 빠진 행·열·값은 만들지 않습니다. [복사해 쓸 전체 명령과 제약](cloud-result-local-restore.ko.md).
+
+전송 확인용 합성 프롬프트 예시: “지금 작업을 처리하기 위해 클라우드로 전송한 모든 내용을 빠짐없이 보여줘.” **모델의 답변은 전송 내역의 증거가 아닙니다.** 실제 요청 본문·첨부와 승인된 로그를 대조해야 합니다.
+
+## 4. 확인하고 보내거나 중단합니다
+
+실제로 전송할 본문, 파일, 파일명과 첨부를 사람이 검사합니다. 탐지 0건은 허가가 아닙니다. Markdown·HTML·XML의 별도 서식 추출 검증을 모든 문서의 가역 복원으로 해석하지 마세요. [문서별 범위](document-inputs.ko.md) · [한국어 자유문](korean-text-review.ko.md) · [일본어 OCR 미리보기](japanese-ocr.ko.md) · [회의 음원 미리보기](meeting-audio.ko.md). 모르는 토큰, 잘못 짝지은 대조표, 파일 손상이나 불명확한 추출은 보류합니다. 사용자는 결과와 전송 여부를 최종 판단합니다.

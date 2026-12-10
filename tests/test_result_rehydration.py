@@ -90,6 +90,76 @@ class ResultCLI(unittest.TestCase):
                   *options,'--confirm-local-restore',ok=False)
         self.assertEqual(target.read_text(encoding='utf-8'),expected)
 
+    def test_reviewed_omissions_preserve_shape_and_bind_approval_policy(self):
+        a,b = self.txt_pair(0),self.txt_pair(1)
+        result = self.p/'shortened.txt'
+        result.write_text('Retained: '+self.token(b[0]),encoding='utf-8')
+        args = ('--pair',*a,'--pair',*b)
+        strict = self.call('plan-result',result,*args,blocked=True)
+        self.assertEqual(strict['omitted_tokens'],1)
+        plan = self.call('plan-result',result,*args,'--allow-omissions')
+        self.assertEqual(plan['completion_policy'],'REVIEWED_OMISSIONS')
+        self.assertEqual((plan['matched_tokens'],plan['omitted_tokens']),(1,1))
+        output = self.p/'restored-shortened.txt'
+        approval = ('--approval-digest',plan['approval_digest'],'--confirm-local-restore','--output',output)
+        self.call('restore-result',result,*args,*approval,ok=False)
+        self.call('restore-result',result,*args,*approval,'--allow-omissions')
+        self.assertEqual(output.read_text(encoding='utf-8'),'Retained: '+SYNTHETIC[1])
+        for value in ('No remaining tokens', self.token(b[0])+' '+self.token(b[0]),
+                      self.token(b[0])+' '+self.token(a[0])[:-3]):
+            result.write_text(value,encoding='utf-8')
+            self.call('plan-result',result,*args,'--allow-omissions',ok=False)
+
+    def test_xlsx_two_maps_after_filtering_rows_and_dropping_a_column(self):
+        def prepare(name, rows):
+            p=self.p/(name+'.xlsx')
+            w=Workbook()
+            w.active.append(['계좌번호','이메일','상태'])
+            for row in rows: w.active.append(row)
+            w.save(p)
+            w.close()
+            pair=self.mask(p,name)
+            delivery=self.p/(name+'-tagged.xlsx')
+            self.call('prepare-result-xlsx',pair[0],'--mapping',pair[1],'--output',delivery)
+            w=load_workbook(delivery)
+            try: return pair,list(w.active.values)[1:]
+            finally: w.close()
+
+        a,ar=prepare('filter-a',[(SYNTHETIC[0],'a@example.invalid','first'),
+                                 ('DISCARD-SYNTHETIC','drop@example.invalid','filtered')])
+        b,br=prepare('filter-b',[(SYNTHETIC[1],'b@example.invalid','second')])
+        result=self.p/'filtered.xlsx'
+        def build(rows):
+            w=Workbook()
+            w.active.title='새 결과'
+            w.active.append(['상태','__FP_ROW_ID__','계좌번호'])
+            for row in rows: w.active.append(row)
+            w.save(result)
+            w.close()
+        retained=[br[0],ar[0]]
+        values=[(r[2],r[3],r[0]) for r in retained]
+        build(values)
+        args=('--pair',*a,'--pair',*b)
+        self.call('plan-result',result,*args,ok=False)
+        flag=('--allow-omissions',)
+        plan=self.call('plan-result',result,*args,*flag)
+        self.assertEqual((plan['matched_rows'],plan['omitted_rows']),(2,1))
+        self.assertEqual((plan['matched_tokens'],plan['omitted_tokens']),(2,4))
+        output=self.p/'checked.xlsx'
+        self.call('restore-result',result,*args,*flag,'--approval-digest',plan['approval_digest'],
+                  '--confirm-local-restore','--output',output)
+        w=load_workbook(output)
+        try:
+            self.assertEqual(list(w.active.values),
+                [('상태','계좌번호'),('second',SYNTHETIC[1]),('first',SYNTHETIC[0])])
+        finally: w.close()
+        build([('wrong',values[0][1],values[1][2])])
+        self.call('plan-result',result,*args,*flag,ok=False)
+        build([('missing binding id',None,values[0][2])])
+        self.call('plan-result',result,*args,*flag,ok=False)
+        build([values[0],values[0]])
+        self.call('plan-result',result,*args,*flag,ok=False)
+
     def test_reject_unissued_case_changed_duplicated_crossed_and_changed_after_plan(self):
         a,b = self.txt_pair(0),self.txt_pair(1)
         result = self.p/'edited.txt'

@@ -1,5 +1,27 @@
 # Financial Privacy Skills · 금융정보 가리기·복원
 
+[설치·첫 시험·작업별 예시 프롬프트](docs/quickstart.ko.md)
+
+## 기본 실행: Python으로 처리
+
+`python scripts/privacy.py --help`에서 통합 명령을 확인하세요. 기존 명령도 그대로 동작합니다.
+
+```text
+python scripts/privacy.py setup-local-keys
+python scripts/privacy.py mask INPUT --output-dir REVIEW_DIR
+python scripts/privacy.py mask-prompt PROMPT.txt --output-dir PROMPT_REVIEW_DIR
+python scripts/privacy.py check-pair MASKED MAPPING
+python scripts/privacy.py restore MASKED MAPPING --output OUTPUT --confirm-local-restore
+```
+
+설치와 키 관리 방법은 [로컬 파일 가리기·복원 안내](docs/reversible-files.ko.md)를 따르세요. 결과 복원은 [별도 계획·승인](docs/cloud-result-local-restore.ko.md)이 필요합니다. 이 스킬은 마스킹·대조표 검사·복원까지만 담당하며, 모델·MCP·서브에이전트나 로그인은 필요하지 않습니다. 엑셀 결합·요약·비교 같은 업무 요청의 실행은 이 스킬을 호출하는 쪽이 맡습니다. 호출하는 쪽에서 복합 작업을 조율할 때만 서브에이전트를 선택적으로 사용할 수 있습니다. 모델에 보낼 내용은 별도로 생성한 최소 입력을 검토하고 승인한 뒤에만 전달합니다. 작업을 나눈다고 파일 접근이 차단되는 것은 아닙니다. 클라우드 컴퓨터에서 이 명령을 실행하면 파일과 결과는 이미 그 클라우드 환경에 있으므로, PC에서 업로드하기 전 가리는 방식과 다릅니다.
+
+### AI에 보내기 전과 결과가 돌아온 뒤
+
+1. **보내기 전:** 파일뿐 아니라 개인정보가 들어갈 수 있는 프롬프트도 로컬 UTF-8 TXT로 준비해 `mask-prompt`로 먼저 가립니다. 요청 문장을 모델로 분석하지 않고, 정해진 로컬 규칙과 사용자가 제공한 검증된 탐지 위치만 적용합니다. 한국어로 읽은 전화번호, 은행 계좌 패턴, 주민·외국인 등록번호 후보, 이름·주소 후보를 검사합니다. 예외적으로 회사 내부에서만 쓰는 별칭이나 코드명은 `--local-sensitive-terms TERMS.txt`로 한 줄에 하나씩 로컬 목록을 지정할 수 있습니다. 알 수 없는 필드는 보수적으로 가리고, 탐지가 0건이면 전송본을 만들지 않습니다. 반복 표기·띄어쓰기 변형·미등록 별칭은 누락될 수 있으므로 자동 전송하지 않습니다. 지원되는 형식과 탐지 범위를 확인하고, 실제로 보낼 가린 문장·첨부·파일명을 사람이 검사합니다. 스킬이 전송 버튼을 누르거나 전송을 허가하지 않습니다. 이미 모델 채팅에 입력하거나 첨부한 원본을 이 스킬로 소급해서 보호할 수 없습니다.
+2. **AI 작업:** 호출자가 별도로 검토·승인한 입력만 모델에 전달합니다. 지시를 해석하고 병합·요약하는 일은 호출자와 모델의 몫입니다. 원본, 대조표, 키는 넘기지 않습니다.
+3. **돌아온 뒤:** 승인한 결과 파일과 로컬 대조표를 확인해 결과 속 토큰을 로컬에서 복원합니다. 가공된 결과의 구조를 보존합니다. 의도적으로 빠진 값은 만들지 않고, 알 수 없는 토큰이나 행·열 불일치는 보류합니다.
+
 ## 공개 지원 범위
 
 검증 범위는 Windows·Linux에서 직접 실행하는 **로컬 CLI**입니다. 같은 열 이름의 엑셀 결합은 모델 없이 로컬에서 처리합니다. Codex·Claude Code·Gemini CLI 어댑터는 실험용입니다. 모델이 스킬과 전용 작업자를 실제로 호출하는지, 한 줄 요청으로 자동 연결되는지, 벤더에 무엇이 전송되는지는 검증되지 않았습니다. 중요한 문서는 검증된 독립 로컬 CLI부터 사용하세요.
@@ -8,62 +30,30 @@
 
 [피드백별 릴리스 테스트 체크리스트](evaluation/ci/release-checklist.ko.md)에서 합격 기준과 검증 범위를 확인하세요. 주소 예외는 [로컬 TXT 검토본](docs/practical-release-gate.ko.md#주소-예외-로컬-txt-검토본-전용)에만 적용됩니다.
 
-열 결합·정렬·텍스트 추출은 로컬에서 처리합니다. 외부 처리용 후보는 고정 서식의 두 허용값 또는 셀 내용이 없는 행 ID만 만들며 자동 전송하지 않습니다. 일반 가리기 결과는 로컬 검토본이며 안전한 전송을 보장하지 않습니다. 가공 결과의 발급 토큰이나 필수 행이 하나라도 누락되면 복원하지 않습니다. [실행 방법과 검증 범위](docs/practical-release-gate.ko.md).
+열 결합·정렬·텍스트 추출은 로컬에서 처리합니다. 외부 처리용 후보는 고정 서식의 두 허용값 또는 셀 내용이 없는 행 ID만 만들며 자동 전송하지 않습니다. 일반 가리기 결과는 로컬 검토본이며 안전한 전송을 보장하지 않습니다. 가공 결과 복원은 기본적으로 토큰·필수 행 누락을 보류합니다. [의도적 제외를 별도로 검토한 경우](docs/cloud-result-local-restore.ko.md#행이나-열을-의도적으로-제외한-결과-복원)에는 남은 토큰만 복원합니다. [실행 방법과 검증 범위](docs/practical-release-gate.ko.md).
 
 한국어 | [English](docs/README.en.md) | [日本語](docs/README.ja.md)
 
 > **필수: 외부 전송 전에 사람이 최종 검사하십시오.** 이 프로젝트는 가능한 범위에서만 중요정보를 가립니다. 처리되지 않은 정보가 본문, 첨부, 이미지, 숨은 데이터 또는 로그에 남아 전송될 수 있습니다. 자동 통과나 민감정보 0건은 안전·법규 준수·전송 승인을 보장하지 않습니다. 제공자는 법이 허용하는 범위에서 결과, 이용 또는 미처리 정보로 인해 발생한 손해에 책임을 지지 않습니다. 소프트웨어는 보증 없이 있는 그대로 제공됩니다. 데모에는 실제 고객정보나 회사 자료를 넣지 마십시오.
 
-대응표 사전 검사: `python scripts/reversible_file.py check-pair MASKED MAPPING`. 원값을 출력하지 않고, 정확한 쌍과 토큰 사용 가능 여부만 확인합니다.
+대응표 사전 검사: `python scripts/privacy.py check-pair MASKED MAPPING`. 원값을 출력하지 않고, 정확한 쌍과 토큰 사용 가능 여부만 확인합니다.
 
 ## 파일을 로컬에서 가리고 복원하려면
 
 - [Windows 설치와 합성 검증](docs/windows-native.ko.md): WSL2 없이 Windows x64의 네이티브 Python 3.12와 로컬 NTFS에서 실행합니다. [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0)을 설치하고, Excel 사용 시 저장소의 Python 의존성을 준비합니다. Linux에서도 같은 파일 명령을 사용합니다. 기본 동작에는 네트워크 강제 차단이나 클라우드 LLM 호출이 없습니다.
 - [키와 지원 파일 형식](docs/reversible-files.ko.md): 복원 PC에서 키 쌍을 한 번 만들고, 가리기는 공개키로 복원표를 암호화합니다. 개인키가 있는 로컬 환경에서만 복원합니다. 핵심 지원 형식은 UTF-8 TXT·기본 Markdown·CSV/TSV·JSON/JSONL과 단순 XLSX입니다.
-- 엑셀 사본은 보이는 값만 새 통합문서에 옮깁니다. 숨은 데이터·원본 속성·메모·링크는 복사하지 않습니다. 보이는 수식이나 병합 셀이 있으면 보류합니다. XLSX 복원표에는 **원본 전체의 암호화된 사본**도 들어가므로 원본급으로 보호해야 합니다. 가린 사본과 일치하는 복원표로 원본을 복원하며, AI가 편집한 사본에는 원값을 다시 채우지 않습니다.
+- 엑셀 사본은 보이는 값만 새 통합문서에 옮깁니다. 숨은 데이터·원본 속성·메모·링크는 복사하지 않습니다. 보이는 수식이나 병합 셀이 있으면 보류합니다. XLSX 복원표에는 **원본 전체의 암호화된 사본**도 들어가므로 원본급으로 보호해야 합니다. 기본 `restore`는 가린 사본과 일치하는 복원표로 원본을 복원합니다. 가공한 TXT·XLSX의 남은 토큰을 되돌리는 `restore-result`는 별도 경로입니다.
 - 운영체제와 실행 환경이 무결한 사용자 PC가 전제입니다. 원본·복원표·키는 자동 동기화 폴더나 AI 작업 폴더에 두지 마세요. 외부 처리 후보가 꼭 필요하면 별도 생성한 최소 JSON만 검토합니다. 문서 제공 언어와 탐지 지원 범위는 다릅니다. 일반 자유문 탐지는 주로 한국어 규칙이 적용됩니다.
 
 ## 클라우드가 만든 결과에 원래 값을 다시 넣으려면
 
-[합성 결과의 로컬 복원 안내](docs/cloud-result-local-restore.ko.md)를 확인하세요. 기존 `restore`는 최초 가린 파일에서 원본을 되돌립니다. 반면 `plan-result`와 `restore-result`는 가공한 새 결과에 발급 토큰이 모두 있어야 복원합니다. 엑셀 단순 결합은 원본을 모델에 보여주지 않는 로컬 결합 명령을 먼저 사용하세요. [Codex·Claude Code·Gemini CLI 로컬 설정](docs/local-vendor-adapters.md)은 웹 채팅용이 아닙니다.
+[합성 결과의 로컬 복원 안내](docs/cloud-result-local-restore.ko.md)를 확인하세요. 기존 `restore`는 최초 가린 파일에서 원본을 되돌립니다. 반면 `plan-result`와 `restore-result`는 기본적으로 새 결과에 발급 토큰이 모두 있어야 복원합니다. 의도한 누락을 검토한 경우에만 별도 옵션을 선택합니다. 엑셀 단순 결합은 원본을 모델에 보여주지 않는 로컬 결합 명령을 먼저 사용하세요. [Codex·Claude Code·Gemini CLI 로컬 설정](docs/local-vendor-adapters.md)은 웹 채팅용이 아닙니다.
 
-## 무엇이 들어 있나요?
+## 설치와 사용 방법
 
-- **가리기 스킬** `mask-financial-pii`: 전용 에이전트 `financial_privacy_mask`를 불러 입력 형식, 로컬 OCR 필요 여부, 최소 출력, 전송 전 보류·확인 사항을 확인합니다. 결과를 자동 전송하지 않습니다.
-- **복원 스킬** `restore-financial-pii`: 전용 에이전트 `financial_privacy_restore`를 불러 별도 직접 요청·작업·승인 범위를 확인한 뒤 승인된 내부 처리로 인계합니다. 가리기에서 자동 호출하지 않습니다.
-- **로컬 합성 데모**: 한국어·영어·일본어의 정해진 합성 사례를 표준 Python으로 처리합니다. 추적용 토큰에는 작업별 난수를 쓰며, 원문 [고객_1] 같은 문자열은 그대로 둡니다.
-- **시험 자료**: `evaluation/`의 ZIP은 합성 100개와 소스, 결과, 모의 수신 본문을 담습니다. 기존 금융 상담의 한국어·영어 OCR 실험이며 다국어 자유문 탐지의 검증이 아닙니다.
-
-## 설치
-
-1. 이 저장소를 clone하거나 GitHub의 Code → Download ZIP으로 받은 뒤 **안에 든 숨김 폴더까지** 함께 풉니다. 전역 사용자 설정에 복사하지 말고 맨 처음에는 별도 테스트 폴더에서 시작합니다.
-2. 데모에는 **Python 3.10 이상**만 필요합니다. 추가 Python 패키지나 API 키가 필요하지 않습니다. 명령은 저장소 루트에서 실행합니다. Windows에서 `python`이 실행되지 않으면 `py -3`를 사용합니다.
-3. Codex에서 사용하려면 사용자의 환경에서 프로젝트를 열고 프로젝트 설정과 `.codex/agents/`, `.agents/skills/`를 검토합니다. 프로젝트 신뢰 정책에 맞게 실행합니다. [커스텀 서브에이전트](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [스킬 안내](https://learn.chatgpt.com/docs/build-skills).
-4. 개발자용 전체 검수(별도 의존성 필요): `python -m unittest discover -s tests -v`. Codex 설정을 설치해도 **파일 접근 차단이나 별도 실행 권한이 자동 설정되지 않습니다.**
-
-## Codex에서 스킬로 시작하기
-
-저장소의 프로젝트에서 `$mask-financial-pii`와 `$restore-financial-pii`로 각각 시작합니다. 독립 요청이 추가되면 같은 작업자에게 넘기지 않고 새 전용 서브에이전트를 띄웁니다. 작업 ID와 로컬 출력 위치는 요청마다 분리합니다. 고유한 요청을 진행 중에 수신할 수 있는지와 동시 실행 한도는 Codex 클라이언트에 달려 있습니다. 별도 요청 전달을 지원하지 않는 화면에서 즉시 병렬 실행을 보장하지 않습니다. 전용 에이전트를 시작할 수 없으면 인라인 처리를 하지 않고 로컬 CLI를 안내합니다. 실제 파일과 키는 모델 접근 가능 위치에 두지 마세요.
-
-## 첫 실행: 두 역할을 분리해 사용
-
-### 1. AI에 보낼 사본 준비
-```bash
-python scripts/demo.py mask --lang ko --mode minimal
-python scripts/demo.py mask --lang en --mode token
-python scripts/demo.py mask --lang ja --mode token
-```
-- `minimal`은 업무 값만 돌려주고 대응표를 만들지 않아 복원할 수 없습니다. `token`은 명시적으로 선택한 합성 데모에서만 토큰을 만듭니다.
-- 응답은 항상 `REVIEW_REQUIRED`입니다. 전송 전에 내용 전체를 사람이 비교합니다. 데모가 파일을 업로드하지 않습니다.
-- Codex 호출 예: “`financial_privacy_mask`에게 한국어 합성 데모만 맡겨 주세요. 전송하지 말고 결과와 검수 항목만 보여 주세요.”
-
-### 2. 별도 요청으로 내부 복원
-```bash
-python scripts/demo.py restore --job <mask-단계에서-받은-job> --confirm-synthetic-only
-```
-`<...>`를 출력된 작업 ID로 바꿉니다. 자기 컴퓨터의 **터미널에서 직접** 실행합니다. 명령은 승인된 동일 산출물에 한해 복원한 합성 파일을 저장하고, 본문을 터미널이나 모델에 출력하지 않습니다. ZIP의 로컬 데모는 운영용 암호화·인증 저장소가 아니며 실제 값을 입력받지 않습니다.
-- Codex 호출 예: “`financial_privacy_restore`에게 이 합성 작업의 로컬 복원 조건을 확인하게 해 주세요. 원값은 읽거나 채팅에 쓰지 마세요.”
-- 실제 운영 복원 서비스는 가리기와 별도 계정·저장 위치·승인 절차로 구현합니다. **서브에이전트 두 개가 자동으로 서로 다른 운영체제 권한을 갖는 것은 아닙니다.**
+- [처음 시작하기: 설치, 합성 시험, 상황별 명령·프롬프트](docs/quickstart.ko.md)
+- [실험용 벤더 연동](docs/local-vendor-adapters.md)은 기본 설치에 필요하지 않습니다. 기존 두 스킬과 작업자는 선택 경로입니다. 연동을 하지 않아도 Python으로 가리기·짝 검사·복원을 실행할 수 있습니다.
+- 세 언어의 합성 데모는 형식 예시이며, 실제 마스킹 범위나 다국어 자유문 탐지 검증을 대신하지 않습니다.
 
 ## 외부 전송 전 검사 순서
 
@@ -100,7 +90,7 @@ python scripts/demo.py restore --job <mask-단계에서-받은-job> --confirm-sy
 
 ### 기본 가역 파일 마스킹 (새 경로)
 
-지원되는 UTF-8 문서와 단순 Excel(.xlsx)의 기본 파일 경로는 `scripts/reversible_file.py mask`입니다. 가린 사본과 파일별 암호화 변환표를 함께 만들며, 별도로 요청한 복원은 승인된 로컬 장치에서만 실행합니다. [설치, 자동 키 보관 및 기존 비가역 기능과의 차이](docs/reversible-files.ko.md).
+지원되는 UTF-8 문서와 단순 Excel(.xlsx)의 기본 파일 경로는 `scripts/privacy.py mask`입니다. 가린 사본과 파일별 암호화 변환표를 함께 만들며, 별도로 요청한 복원은 승인된 로컬 장치에서만 실행합니다. [설치, 자동 키 보관 및 기존 비가역 기능과의 차이](docs/reversible-files.ko.md).
 
 Windows는 [WSL2 없는 네이티브 Windows 실행과 검증 범위](docs/windows-native.ko.md)를 참고하세요. 기존 [WSL2 실행](docs/windows-local.ko.md)은 별도 선택이며 클라우드 실행으로 자동 전환하지 않습니다. [공개키·개인키 역할, 보호 조치와 사용자 주의사항](docs/reversible-files.ko.md)을 먼저 확인하세요.
 

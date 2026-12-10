@@ -25,6 +25,15 @@ PHONE=re.compile(r'(?<![0-9])'+PHONE_PREFIX+r'[- .]?\d{4}[- .]?\d{4}(?!\d)')
 SPOKEN=re.compile(r'(?<![가-힣0-9])['+K_DIGITS+r'](?:[ \t\-]*['+K_DIGITS+r']){10}(?![ \t\-]*['+K_DIGITS+r']|[가-힣0-9])')
 ACCOUNT=re.compile(r'(?<!\d)(?:\d{3}|\d{4})\s*[-‐–]\s*\d{3}\s*[-‐–]\s*\d{6}(?!\d)')
 DOB=re.compile(r'(?<!\d)(?P<y>(?:19|20)\d{2})(?:년\s*|\s*[./-]\s*)(?P<m>\d{1,2})(?:월\s*|\s*[./-]\s*)(?P<d>\d{1,2})(?:일)?(?!\d)')
+# Korean resident/foreigner number candidates: calendar shape, not identity validation.
+KOREAN_ID=re.compile(r'(?<![0-9])(?P<dob>[0-9]{6})[ \t]*[-‐‑–][ \t]*(?P<code>[0-9])[0-9]{6}(?![0-9])')
+KOREAN_ID_LABELED=re.compile(
+    r'(?:주민\s*등록\s*번호|외국인\s*등록\s*번호|주민번호|외국인번호)[ \t]*[:：=]?[ \t]*'
+    r'(?P<value>[0-9]{6}(?:[ \t]*[-‐‑–][ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
+LABELED_PERSON=re.compile(
+    r'(?:고객명|성명|담당자명|수신인|예금주|계약자명)[ \t]*[:：=][ \t]*'
+    r'(?P<name>[가-힣]{2,6})(?![가-힣])')
+NON_NAME_FIELD_VALUE={'미정','없음','미기재','비공개','미입력','확인필요'}
 DOB_SHORT=re.compile(r'(?<!\d)(\d{6}|\d{8})(?!\d)')
 DOB_HINT=re.compile(r'생년월일|출생(?:일|일자)?|생일|태어[난났]|DOB|date of birth',re.I)
 MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
@@ -34,7 +43,7 @@ LOCAL_PHONE=re.compile(r'(?:전화(?:번호)?|연락처|휴대전화|팩스|TEL|
 ROAD=re.compile(r'(?<![가-힣0-9])(?:[가-힣0-9·]{1,28}(?:대로|번길|로|길))[ \t]+\d{1,5}(?:[ \t]*[-‐–][ \t]*\d{1,5})?(?:[ \t]*(?:번지|번길))?(?!\d)')
 UNIT=re.compile(r'(?<![0-9])(?:[0-9]{1,5}[ \t]*동[ \t,/-]*)?[0-9]{1,5}[ \t]*호(?![가-힣0-9])')
 ADDRESS_HINT=re.compile(r'(?:주소|소재지|거주지|배송지|사업장|ADDRESS)[ \t]*[:：]',re.I)
-KIND={'PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','UPSTREAM_PII'}
+KIND={'PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','UPSTREAM_PII'}
 
 def valid_date(y,m,d):
     try:date(int(y),int(m),int(d));return True
@@ -45,6 +54,14 @@ def local_candidates(text):
     def add(m,kind,span=0):
         a,b=m.span(span);hits.append((a,b,kind))
     for m in TITLE.finditer(text):add(m,'PERSON_TITLE')
+    for m in LABELED_PERSON.finditer(text):
+        if m['name'] not in NOT_PERSON | NON_NAME_FIELD_VALUE:add(m,'PERSON_CONTEXT','name')
+    for m in KOREAN_ID_LABELED.finditer(text):add(m,'KOREAN_ID_CANDIDATE','value')
+    for m in KOREAN_ID.finditer(text):
+        d=m['dob']
+        century=1800 if m['code'] in '09' else 2000 if m['code'] in '3478' else 1900
+        if valid_date(century+int(d[:2]),d[2:4],d[4:]):add(m,'KOREAN_ID_CANDIDATE')
+
     for m in CONTEXT_NAME.finditer(text):
         n=m['name']
         if n not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')

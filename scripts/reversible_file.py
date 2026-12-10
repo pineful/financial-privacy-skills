@@ -141,13 +141,14 @@ ADDRESS_POLICIES = ('mask','keep','dong')
 PHYSICAL_ADDRESS = {normalize(s) for s in (
     '주소','자택주소','도로명주소','지번주소','고객주소','거주지','배송지','배송주소',
     '사업장주소','우편주소','address','street address','mailing address')}
+PROMPT_HEADINGS = {normalize(s) for s in ('요청','작업','지시','task','request','instruction','instructions')}
 NOTE_FIELD = re.compile(r'(?m)^(?P<key>[^:\r\n：]{1,80})(?P<sep>[:：])[ \t]*(?P<value>[^\r\n]+)')
 DONG_PREFIX = re.compile(
     r'^(?:[가-힣]{2,15}(?:시|도|군|구)[ \t]+){1,4}'
     r'[가-힣][가-힣0-9]{0,19}동(?=$|[ \t,])')
 
 
-def offsets_plain(s, extra, address_policy='mask'):
+def offsets_plain(s, extra, address_policy='mask', *, prompt=False):
     if address_policy not in ADDRESS_POLICIES:
         raise ValueError('unsupported address policy')
     fields = list(NOTE_FIELD.finditer(s))
@@ -179,6 +180,10 @@ def offsets_plain(s, extra, address_policy='mask'):
         elif (key=='STATUS' and value in {'PARTIAL','RECEIVED','PENDING'}) or (
                 key=='NEXT' and value in {'1400','1500','1600'}):
             continue
+        elif prompt and normalize(key) in PROMPT_HEADINGS:
+            # A syntactic heading is not a privacy exception. The independent
+            # whole-text scan below still examines every value under it.
+            continue
         elif field(key)!='UNKNOWN':
             whole.append((a,b,False))
         else:
@@ -190,6 +195,25 @@ def offsets_plain(s, extra, address_policy='mask'):
     if extra:
         whole.extend((a,b,False) for a,b,_ in imported_candidates(s,extra))
     return whole
+
+def supplied_terms(text, terms):
+    """Exact, local glossary for organization names, aliases, or custom identifiers."""
+    if not isinstance(terms,str) or len(terms.encode('utf-8')) > 32_768:
+        raise ValueError('term file bounds')
+    words=sorted({line.strip() for line in terms.splitlines() if line.strip()})
+    if not 0 < len(words) <= 250 or any(not 2 <= len(w) <= 200 or '\0' in w for w in words):
+        raise ValueError('term count or length')
+    hits=[]
+    for word in words:
+        # Deliberately allow overlapping terms; existing span merger hides the union.
+        off=0
+        while (start:=text.find(word,off)) >= 0:
+            hits.append((start,start+len(word),False))
+            if len(hits)>MAX_SLOTS:
+                raise ValueError('too many matched terms')
+            off=start+1
+    return hits
+
 
 def offsets_json(s, jsonl):
     decoder=json.JSONDecoder(parse_constant=lambda _:(_ for _ in ()).throw(ValueError('invalid JSON literal')))
@@ -294,7 +318,11 @@ def merged_hits(hits):
         else:cooked.append((a,b,quote))
     return cooked
 
-def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask'):
+def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,terms=None):
+    if terms is not None and not prompt:
+        raise ValueError('term list is supported by prompt mode only')
+    if prompt and (suffix != '.txt' or address_policy != 'mask'):
+        raise ValueError('prompt requires plain TXT and full address masking')
     if address_policy != 'mask' and suffix != '.txt':
         raise ValueError('address exceptions are TXT-only')
     text=raw.decode('utf-8')
@@ -310,7 +338,9 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask'):
         if suffix in ('.md','.markdown') and re.search(r'(?m)^(?:\s*\||[ :|-]*---[ :|-]*\|)',s):
             raise ValueError('Markdown table is not a reversible plain note')
         if bom and extra:raise ValueError('external spans require UTF-8 without BOM')
-        hits=offsets_plain(s,extra,address_policy)
+        hits=offsets_plain(s,extra,address_policy,prompt=prompt)
+        if terms is not None:
+            hits.extend(supplied_terms(s,terms))
     else:raise ValueError('unsupported default reversible format')
     hits=merged_hits([(a+bom,b+bom,q) for a,b,q in hits])
     if not hits or len(hits)>MAX_SLOTS:
@@ -368,8 +398,10 @@ def make_xlsx_mask(raw, layout):
                     'slots': slots, 'original_workbook': base64.b64encode(raw).decode('ascii')}
 
 
-def mask(path,directory,layout,context,address_policy='mask',source_sha256=None):
+def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None):
     ext=path.suffix.lower()
+    if prompt and (ext != '.txt' or address_policy != 'mask'):
+        raise ValueError('unsupported prompt format or policy')
     if ext not in SUFFIXES | {'.xlsx'}:raise ValueError('unsupported reversible format')
     if address_policy != 'mask' and ext != '.txt':raise ValueError('address exceptions are TXT-only')
     if WINDOWS:
@@ -384,7 +416,9 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None)
         masked,receipt=make_xlsx_mask(raw,layout)
     else:
         extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
-        masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,address_policy=address_policy)
+        terms=read_regular(term_file,32_768).decode('utf-8-sig') if term_file else None
+        masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
+                                 address_policy=address_policy,prompt=prompt,terms=terms)
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
@@ -401,6 +435,8 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None)
         directory.rmdir()
         raise
     result = {'state':('REVIEW_REQUIRED' if address_policy=='mask' else 'LOCAL_ONLY'),'mapping':'mapping.age','masked':'masked'+ext,'masked_spans':len(receipt['slots'])}
+    if prompt:
+        result['prompt_preview'] = 'MANUAL_REVIEW_ONLY'
     if ext == '.xlsx':
         result['workbook_preview'] = 'VISIBLE_VALUES_ONLY'
     return result
@@ -547,6 +583,10 @@ def main():
     m.add_argument('--local-context-spans',type=Path)
     m.add_argument('--expected-source-sha256',help=argparse.SUPPRESS)
     m.add_argument('--address-policy',choices=ADDRESS_POLICIES,default='mask')
+    mp=modes.add_parser('mask-prompt'); mp.add_argument('source',type=Path)
+    mp.add_argument('--output-dir',type=Path,required=True)
+    mp.add_argument('--local-context-spans',type=Path)
+    mp.add_argument('--local-sensitive-terms',type=Path,help='Exact private aliases, one per line; stays local')
     c=modes.add_parser('check-pair');c.add_argument('masked',type=Path);c.add_argument('mapping',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
@@ -559,6 +599,8 @@ def main():
         entry.add_argument('result',type=Path)
         entry.add_argument('--pair', type=Path, nargs=2, action='append', required=True,
                            metavar=('MASKED','MAPPING'))
+        entry.add_argument('--allow-omissions', action='store_true',
+                           help='Review intentional omissions; only remaining verified tokens are restored')
         if action == 'restore-result':
             entry.add_argument('--approval-digest', required=True)
             entry.add_argument('--output',type=Path,required=True)
@@ -570,6 +612,8 @@ def main():
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256)
+        elif a.cmd=='mask-prompt':ans=mask(a.source,a.output_dir,'auto',a.local_context_spans,prompt=True,
+                                                term_file=a.local_sensitive_terms)
         elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
         elif a.cmd=='prepare-result-xlsx':
@@ -581,7 +625,8 @@ def main():
             ans=result_rehydration.run(a.result,a.pair,SimpleNamespace(read_regular=read_regular,
                 decrypt_map_bytes=decrypt_map_bytes,write_new=write_new),
                 expected=getattr(a,'approval_digest',None), output=getattr(a,'output',None),
-                confirmed=getattr(a,'confirm_local_restore',False))
+                confirmed=getattr(a,'confirm_local_restore',False),
+                allow_omissions=a.allow_omissions)
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2

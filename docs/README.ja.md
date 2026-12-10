@@ -1,12 +1,18 @@
 # 金融情報のマスキングと復元
 
+## 通常は Python で直接処理
+
+リポジトリのルートで `python scripts/privacy.py --help` を実行してください。ファイルのマスキング・対応表の確認・別途承認した復元には `mask`、`check-pair`、`restore` を使います。Excel の結合、要約、比較などの本来の作業は呼び出し元が担当し、このプライバシー機能では実行しません。既存コマンドと鍵・承認の条件はそのままです。モデル、サブエージェント、MCP、ログインは不要です。サブエージェントはモデルが必要な複合タスクの調整に限り、外部に渡す最小限のデータは別途確認・承認します。サブエージェントはファイルや鍵を隔離しません。クラウド上でコマンドを実行する場合、ファイルはすでにその環境にあり、PC 上でアップロード前に処理することとは異なります。
+
+ローカル UTF-8 TXT のプロンプトには送信前に `mask-prompt` を使います。依頼を解釈・送信せず、確認用のコピーだけを作成します。韓国語の人名、読み上げた電話番号、口座番号、住所および住民登録番号の候補に対応します。社内の別名や識別子は、ローカルの `--local-sensitive-terms TERMS.txt` に完全一致の語を1行ずつ指定できます。検出ゼロは送信許可ではありません。送信済みのプロンプトは後から保護できません。
+
 ## 検証済みの範囲
 
 検証済みなのは、Windows と Linux で直接実行する **ローカル CLI** です。列名が同じ Excel の結合は、モデルを使わずローカルで処理します。Codex、Claude Code、Gemini CLI のアダプターは実験段階です。実際のモデルによる専用エージェントの呼び出し、自然言語だけでの自動振り分け、ベンダーへの送信内容は未検証です。機微な文書には、まず単独のローカル CLI を使ってください。
 
 ## 実文書テストを踏まえた安全な手順
 
-結合・並べ替え・テキスト抽出はローカルで実行します。承認済みの外部処理向けには、定義済み項目または中身のない行 ID だけを用意し、自動送信は行いません。一般のマスキング結果はローカル確認用です。発行したトークンや必要な行が一つでも欠けた場合は、編集結果を復元しません。自由記述の文脈は人による確認が必要です。[コマンドと検証範囲（韓国語）](practical-release-gate.ko.md).
+結合・並べ替え・テキスト抽出はローカルで実行します。承認済みの外部処理向けには、定義済み項目または中身のない行 ID だけを用意し、自動送信は行いません。一般のマスキング結果はローカル確認用です。発行済みトークンや必須行の欠落は標準で復元を保留します。意図した除外なら `--allow-omissions` で復元計画を確認・承認し、残っている検証済みトークンだけを復元できます。XLSX では残したトークンの行 ID と元の列名が必要です。自由記述の文脈は人による確認が必要です。[コマンドと検証範囲（韓国語）](practical-release-gate.ko.md).
 
 [한국어](../README.md) · [English](README.en.md)
 
@@ -30,9 +36,9 @@ $env:PRIVACY_NATIVE_REQUIRE_AGE = '1'
 py -3.12 -m unittest discover -s tests -p 'test_windows_local_security.py' -v
 py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-py -3.12 scripts/reversible_file.py setup-local-keys
-py -3.12 scripts/reversible_file.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py setup-local-keys
+py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
 ```
 
 **Linux（シェル）:** リポジトリのルートで実行します。OS レベルでソケットを制限する場合はサブコマンドの前に `--strict-linux-isolation` を指定します（任意、libseccomp が必要）。
@@ -41,9 +47,9 @@ py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx
 python3.12 -m pip install -r requirements-reversible.txt
 PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-python3.12 scripts/reversible_file.py setup-local-keys
-python3.12 scripts/reversible_file.py mask sample.xlsx --output-dir ./review-001
-python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
+python3.12 scripts/privacy.py setup-local-keys
+python3.12 scripts/privacy.py mask sample.xlsx --output-dir ./review-001
+python3.12 scripts/privacy.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
 ```
 
 ### 鍵と復元の仕組み
@@ -64,7 +70,15 @@ python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-
 [ローカル処理ガイド](cloud-result-local-restore.ko.md) に従い、人が確認したマスキング済みコピーだけを送ります。`plan-result` と `restore-result` は、編集済みファイルをローカルで発行したマスキング済みファイル・暗号化対応表の組と照合し、既知のトークンだけを手元で復元します。従来の `restore` は元ファイルの完全復元用です。列名で Excel を単純結合するだけの場合はローカル結合ツールを使用します。[Codex・Claude Code・Gemini CLI のローカル設定](local-vendor-adapters.md) に Web チャットは含まれません。
 XLSX の合成データ往復テストでは、ローカルのマスキング済みファイルに、対応する暗号化マップ（`--mapping`）を指定して `prepare-result-xlsx` を実行します。結果では発行した行 ID と元の見出しを維持してください。行・列の並べ替えは可能です。この手順では確認用ファイル、対応表、秘密鍵は送信しません。
 
-## 合成デモと Codex の役割
+## プロンプト例（合成データのみ）
+
+- ローカル準備：「この PC の合成メモを Python でマスキングし、確認用ファイルだけ作成してください。原文・トークン・対応表・鍵を表示または送信しないでください。」
+- 承認した最小限の表を加工：「完了行だけを残してください。元の列見出しと各行の `__FP_ROW_ID__` を維持し、`ZPRIV2_` トークンを変更・複製したり別のセルへ移したりしないでください。」
+- 手元で `plan-result`、`restore-result` の順に実行します。既定は厳格検査です。意図した欠落を確認した場合のみ両方に `--allow-omissions` を付けます。この機能は業務処理や送信を行わず、プロンプトによる自動起動も保証しません。
+
+[手順の詳細（韓国語）](quickstart.ko.md) · [合成検証の範囲](../evaluation/ci/final-python-samples.ko.md)
+
+## 合成デモと Codex の役割（任意・実験段階）
 
 標準ライブラリだけを使うデモには Python 3.10 以上が必要です。API キーは不要です。
 

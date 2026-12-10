@@ -24,11 +24,11 @@ py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 현재 작업 폴더는 저장소, 작업 파일은 동기화되지 않는 전용 로컬 폴더라는 가정입니다.
 
 ```powershell
-py -3.12 scripts/reversible_file.py setup-local-keys
-py -3.12 scripts/reversible_file.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py setup-local-keys
+py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
 ```
 
 - 키 설정은 복원 컴퓨터/계정에서 한 번만 합니다. 기존 키를 덮어쓰지 않습니다. Windows 로컬 키는 `%LOCALAPPDATA%\financial-privacy` 아래에 보관합니다. 개인키에 다른 사용자의 접근권한이 설정되면 복원을 거부합니다. 관리자가 회사 정책에 따라 공개키만 마스킹 계정에 배치할 수 있습니다.
 - `--layout auto`는 Excel 기본값입니다. 첫 줄이 열 제목인 표나 두 열의 항목–값 문서임을 확실히 아는 경우 `--layout columns` 또는 `--layout pairs`로 지정합니다. 인식하지 못한 제목이나 자유문은 별도로 검토합니다. 파일마다 원본은 약 5MB 이하, 보이는 단순 표의 검토 사본만 지원합니다. 수식·병합이 있어 보류되면 임의로 전송하지 말고, 필요할 경우 별도 값 전용 사본을 사용자 판단 아래 만들어 처음부터 처리합니다.
-- 결과의 마스킹 사본만 사람이 검토한 뒤 필요한 경우 AI에 올립니다. `mapping.age`는 원본과 같은 등급으로 보관합니다. [키 사용 방식·보호 조치·한계](reversible-files.ko.md)를 확인하세요.
+- 일반 가림 사본은 로컬 검토용입니다. 외부 처리가 필요하면 [최소 전송 경로](practical-release-gate.ko.md)를 따르고 승인된 최소 입력을 전송 직전에 검사합니다. `mapping.age`는 원본과 같은 등급으로 보관합니다. [키 사용 방식·보호 조치·한계](reversible-files.ko.md)를 확인하세요.

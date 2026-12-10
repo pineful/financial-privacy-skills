@@ -1,12 +1,18 @@
 # Financial Privacy Skills
 
+## Python first
+
+Run `python scripts/privacy.py --help` from the repository root. Use `mask`, `check-pair`, and separately confirmed `restore` for reversible files. Keep workbook merging, summarizing and comparison in the caller’s workflow, not in this privacy layer. The existing commands and key/approval requirements are unchanged. No model, subagent, MCP, or login is required. Use optional subagents only to coordinate genuinely model-dependent work, with separately reviewed and authorized minimal inputs. A subagent does not isolate files or keys. Running the CLI on a cloud host means those files are already in that environment; it is not pre-upload masking on your PC.
+
+For a prompt written in a local UTF-8 TXT file, use `mask-prompt` **before submission**. It does not send or interpret the request. This is a local review copy, and no candidates is not permission to transmit. Korean rules cover selected names, spoken phone digits, account patterns, addresses and resident-number candidates. An optional local `--local-sensitive-terms TERMS.txt` file, one exact term per line, handles private aliases and internal identifiers. An already submitted prompt cannot be retroactively protected.
+
 ## Supported scope
 
 The verified scope is the standalone **local CLI** on Windows and Linux. Appending workbooks by header runs locally without a model. Codex, Claude Code, and Gemini CLI adapters are experimental. Live model dispatch to a named worker, automatic routing from a natural-language request, and vendor egress have not been verified. For sensitive documents, start with the standalone local CLI.
 
 ## Safer workflow after practical document review
 
-Keep merge, sort and extraction local. For an approved external step, prepare only fixed-schema workflow facts or opaque row handles; no automatic upload. General masking previews stay local. Missing issued placeholders or required workbook rows block edited-result restoration. Free-form text still needs contextual human review. [Commands and verification scope (Korean)](practical-release-gate.ko.md).
+Keep merge, sort and extraction local. For an approved external step, prepare only fixed-schema workflow facts or opaque row handles; no automatic upload. General masking previews stay local. Missing issued placeholders or required workbook rows block edited-result restoration by default. For an intentionally filtered result, explicitly plan and approve `--allow-omissions` to restore only verified surviving tokens. Retained XLSX tokens must still match their original opaque row handle and header. Free-form text still needs contextual human review. [Commands and verification scope (Korean)](practical-release-gate.ko.md).
 
 [한국어](../README.md) · [日本語](README.ja.md)
 
@@ -30,9 +36,9 @@ $env:PRIVACY_NATIVE_REQUIRE_AGE = '1'
 py -3.12 -m unittest discover -s tests -p 'test_windows_local_security.py' -v
 py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-py -3.12 scripts/reversible_file.py setup-local-keys
-py -3.12 scripts/reversible_file.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py setup-local-keys
+py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
 ```
 
 **Linux (shell):** run from the repository root. OS-level socket isolation is optional via `--strict-linux-isolation` before the subcommand and requires libseccomp.
@@ -41,9 +47,9 @@ py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx
 python3.12 -m pip install -r requirements-reversible.txt
 PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-python3.12 scripts/reversible_file.py setup-local-keys
-python3.12 scripts/reversible_file.py mask sample.xlsx --output-dir ./review-001
-python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
+python3.12 scripts/privacy.py setup-local-keys
+python3.12 scripts/privacy.py mask sample.xlsx --output-dir ./review-001
+python3.12 scripts/privacy.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
 ```
 
 ### How keys and recovery work
@@ -64,7 +70,15 @@ python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-
 Use [the local round-trip guide](cloud-result-local-restore.ko.md) for synthetic edited-result tests, not uploads. Use `plan-result` and `restore-result` to verify the edited result against the original local masked-file/encrypted-map pairs and then restore known tokens locally. The original `restore` command is for byte-exact recovery, not edited results. For a simple column-name Excel merge, use the local merge program instead. [Local Codex, Claude Code and Gemini CLI setup](local-vendor-adapters.md) does not include web chat.
 For the local synthetic XLSX round-trip, run `prepare-result-xlsx` on the local masked copy with its matching encrypted map (`--mapping`). The returned workbook must keep the generated row ID and original field names; row and column reordering is allowed. Do not send the review workbook, mapping or private key using this workflow.
 
-## Separate synthetic demo and Codex handoff
+## Example prompts (synthetic inputs only)
+
+- Local preparation: “Mask the synthetic memo on this PC with Python. Produce a review copy only. Do not upload or print the original, tokens, map, or key.”
+- Editing an approved minimal workbook: “Keep completed rows only. Keep the original headers and each row’s `__FP_ROW_ID__`; do not alter, duplicate, or move `ZPRIV2_` tokens to different cells.”
+- Restore locally using `plan-result` and `restore-result`. Strict is the default; use `--allow-omissions` on both commands only after reviewing intentional omissions. This does not run the business task or send anything. Prompts do not guarantee automatic invocation.
+
+[Full quickstart (Korean)](quickstart.ko.md) · [Final synthetic test scope](../evaluation/ci/final-python-samples.ko.md)
+
+## Separate synthetic demo and Codex handoff (optional experiment)
 
 The standard-library demo uses Python 3.10 or later and requires no API key. Examples:
 

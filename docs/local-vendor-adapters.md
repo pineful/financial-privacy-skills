@@ -1,5 +1,7 @@
 # 로컬 CLI 벤더 어댑터 (실행 검증 전 후보)
 
+> Optional experiment. The default for masking, map checks and separately approved local restoration is `python scripts/privacy.py`. Do not route a standalone action through a model, MCP or a subagent.
+
 이 어댑터는 사용자 PC에서 작동하는 CLI 전용입니다. **웹 채팅, Claude Cowork/Cloud, Gemini 웹, Codex Cloud에는 설치하지 않습니다.** 로컬 작업 폴더와 로컬 LLM은 다른 개념입니다. Claude 또는 Gemini의 모델 문맥은 클라우드로 전송될 수 있습니다. 모델이 접근 가능한 작업 폴더에는 소스 코드와 합성 데이터만 두고, 원본·대조표·키·복원 결과는 자동 동기화되지 않는 별도 로컬 보관 위치에 둡니다. 가린 자료는 로컬 검토용이며, 별도의 최소 JSON 후보만 정책과 승인 범위 안에서 외부 처리를 고려합니다.
 
 ## 연결 상태와 진입점
