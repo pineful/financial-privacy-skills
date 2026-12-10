@@ -25,8 +25,8 @@ python scripts/merge_xlsx_local.py ABSOLUTE_INPUT_FOLDER --output ABSOLUTE_NEW_X
 python scripts/reversible_file.py prepare-result-xlsx A/masked.xlsx --mapping A/mapping.age --output REVIEW-A.xlsx
 python scripts/reversible_file.py prepare-result-xlsx B/masked.xlsx --mapping B/mapping.age --output REVIEW-B.xlsx
 # 두 파일에는 실정보를 넣지 말고 합성 응답을 로컬에서 준비.
-python scripts/reversible_file.py plan-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age
-python scripts/reversible_file.py restore-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age --approval-digest PLAN_DIGEST --output NEW_LOCAL_RESULT.xlsx --confirm-local-restore
+python scripts/privacy.py plan-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age
+python scripts/privacy.py restore-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age --approval-digest PLAN_DIGEST --output NEW_LOCAL_RESULT.xlsx --confirm-local-restore
 ```
 
 `PLAN_DIGEST`는 위 검토에서 나온 승인 대상의 해시입니다. 내용이 바뀌면 다시 검토합니다. 기본값으로 모델에 키를 맡기거나, 가리기 직후 복원을 예약하거나, 결과를 자동 전송하지 않습니다. **`restore`는 이전과 같이 원본 바이트를 복구하는 별도 명령입니다.** 새 결과에 원래 값을 채울 때는 `restore-result`를 사용합니다.
@@ -35,7 +35,7 @@ python scripts/reversible_file.py restore-result RESULT.xlsx --pair A/masked.xls
 
 ## 에이전트에 맡기는 경우
 
-지원되는 로컬 도구를 수동으로 등록합니다. 작업 요청을 사용자 로컬 터미널에서 준비하면 에이전트에는 무작위 작업 ID만 전달됩니다. 에이전트는 PDF나 엑셀을 직접 열거나 원본 경로나 대조표를 요구하지 않습니다. [벤더별 로컬 설정](local-vendor-adapters.md)과 실제 실행 검증 상태를 확인하세요.
+이 절은 선택적인 실험 어댑터에만 해당합니다. 기본 Python 실행에는 에이전트나 MCP가 필요하지 않습니다. 이 별도 어댑터를 시험하려면 지원되는 로컬 도구를 수동으로 등록합니다. 작업 요청을 사용자 로컬 터미널에서 준비하면 에이전트에는 무작위 작업 ID만 전달됩니다. 에이전트는 PDF나 엑셀을 직접 열거나 원본 경로나 대조표를 요구하지 않습니다. [벤더별 로컬 설정](local-vendor-adapters.md)과 실제 실행 검증 상태를 확인하세요.
 
 ## 행이나 열을 의도적으로 제외한 결과 복원
 

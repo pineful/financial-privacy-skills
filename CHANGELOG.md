@@ -1,12 +1,16 @@
 # Changelog
 
-## Unreleased — Python-first protection / Python 우선 개인정보 보호
+## v1.2.0 — Python-first protection / Python 우선 개인정보 보호 / Python 優先のプライバシー保護
 
 - Add an offline Python entry point for masking, encrypted-map verification, and locally approved restoration. A UTF-8 prompt can be masked before submission without interpreting the task; new Korean candidates and an exact private alias list extend detection without automating outbound delivery.
 - Keep strict restoration by default. An explicitly reviewed omission plan restores only verified surviving TXT/XLSX tokens without adding omitted content. Existing row/field binding, approvals, protected keys, and fail-closed checks remain.
 - Make vendor subagents optional and explicit. The Excel merge utility remains separate from this privacy workflow.
 
-## Unreleased — Strict local verification / 로컬 검증 강화 / ローカル検証の強化
+- **한국어:** 모델 전송 전에 UTF-8 프롬프트를 로컬에서 가리고, 가공한 TXT·XLSX는 별도 승인 후 남은 토큰만 복원할 수 있습니다. 모델·MCP·서브에이전트는 기본 경로에 필요하지 않습니다.
+- **日本語:** 送信前に UTF-8 プロンプトを手元でマスキングし、加工した TXT・XLSX の残存トークンを別途確認の上で復元できます。通常の経路にはモデル、MCP、サブエージェントは不要です。
+- [Quickstart and examples](docs/quickstart.ko.md) · [Synthetic test scope](evaluation/ci/final-python-samples.ko.md)
+
+## v1.1.0 — Strict local verification / 로컬 검증 강화 / ローカル検証の強化
 
 - Block incomplete issued-token sets and incomplete XLSX rows. Reject damaged fixed forms before preparing a minimal payload. Add optional fixed-schema facts, opaque row-order plans and a synthetic-only deadline/receiver regression. No upload is implemented.
 

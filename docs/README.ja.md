@@ -36,9 +36,9 @@ $env:PRIVACY_NATIVE_REQUIRE_AGE = '1'
 py -3.12 -m unittest discover -s tests -p 'test_windows_local_security.py' -v
 py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-py -3.12 scripts/reversible_file.py setup-local-keys
-py -3.12 scripts/reversible_file.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py setup-local-keys
+py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
 ```
 
 **Linux（シェル）:** リポジトリのルートで実行します。OS レベルでソケットを制限する場合はサブコマンドの前に `--strict-linux-isolation` を指定します（任意、libseccomp が必要）。
@@ -47,9 +47,9 @@ py -3.12 scripts/reversible_file.py restore 'C:\LocalWork\review-001\masked.xlsx
 python3.12 -m pip install -r requirements-reversible.txt
 PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-python3.12 scripts/reversible_file.py setup-local-keys
-python3.12 scripts/reversible_file.py mask sample.xlsx --output-dir ./review-001
-python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
+python3.12 scripts/privacy.py setup-local-keys
+python3.12 scripts/privacy.py mask sample.xlsx --output-dir ./review-001
+python3.12 scripts/privacy.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
 ```
 
 ### 鍵と復元の仕組み
@@ -70,7 +70,15 @@ python3.12 scripts/reversible_file.py restore ./review-001/masked.xlsx ./review-
 [ローカル処理ガイド](cloud-result-local-restore.ko.md) に従い、人が確認したマスキング済みコピーだけを送ります。`plan-result` と `restore-result` は、編集済みファイルをローカルで発行したマスキング済みファイル・暗号化対応表の組と照合し、既知のトークンだけを手元で復元します。従来の `restore` は元ファイルの完全復元用です。列名で Excel を単純結合するだけの場合はローカル結合ツールを使用します。[Codex・Claude Code・Gemini CLI のローカル設定](local-vendor-adapters.md) に Web チャットは含まれません。
 XLSX の合成データ往復テストでは、ローカルのマスキング済みファイルに、対応する暗号化マップ（`--mapping`）を指定して `prepare-result-xlsx` を実行します。結果では発行した行 ID と元の見出しを維持してください。行・列の並べ替えは可能です。この手順では確認用ファイル、対応表、秘密鍵は送信しません。
 
-## 合成デモと Codex の役割
+## プロンプト例（合成データのみ）
+
+- ローカル準備：「この PC の合成メモを Python でマスキングし、確認用ファイルだけ作成してください。原文・トークン・対応表・鍵を表示または送信しないでください。」
+- 承認した最小限の表を加工：「完了行だけを残してください。元の列見出しと各行の `__FP_ROW_ID__` を維持し、`ZPRIV2_` トークンを変更・複製したり別のセルへ移したりしないでください。」
+- 手元で `plan-result`、`restore-result` の順に実行します。既定は厳格検査です。意図した欠落を確認した場合のみ両方に `--allow-omissions` を付けます。この機能は業務処理や送信を行わず、プロンプトによる自動起動も保証しません。
+
+[手順の詳細（韓国語）](quickstart.ko.md) · [合成検証の範囲](../evaluation/ci/final-python-samples.ko.md)
+
+## 合成デモと Codex の役割（任意・実験段階）
 
 標準ライブラリだけを使うデモには Python 3.10 以上が必要です。API キーは不要です。
 
