@@ -86,13 +86,21 @@ def _sensitive(grid, layout):
     # recognized label can designate a value on its right or the column
     # below it. Do not let a blank spacer row stop column protection.
     protected_columns = set()
+    first_columns = None
     for r, row in enumerate(grid):
-        cols = [c for c, value in enumerate(row) if _label(value)]
-        selected.update((r, c) for c in protected_columns if c not in cols)
+        cols = [c for c, value in enumerate(row)
+                if _label(value) and (first_columns is None or c not in first_columns)]
+        selected.update((r, c) for c in protected_columns
+                        if c not in cols or (first_columns is not None and c in first_columns))
         repeated_pairs = len(cols) > 1 and all(
             c + 1 < len(row) and row[c + 1] is not None and not _label(row[c + 1])
             for c in cols
         )
+        if first_columns is None and any(v is not None for v in row):
+            # A header row with contiguous recognised labels can only describe
+            # columns, not alternating key/value cells. A data cell spelling
+            # '전화' or '금액' must not then escape by looking like a new label.
+            first_columns = (set(cols) if any(c + 1 in cols for c in cols) else set())
         if len(cols) == 1 or repeated_pairs:
             for c in cols:
                 if c + 1 < len(row) and row[c + 1] is not None and not _label(row[c + 1]):
