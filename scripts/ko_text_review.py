@@ -38,7 +38,9 @@ CARD_LABELED=re.compile(
 AMOUNT_NUMBER=r'(?:[0-9]{1,3}(?:,[0-9]{3}){1,5}|[0-9]{1,18})(?:\.[0-9]{1,2})?'
 AMOUNT=re.compile(
     r'(?<![0-9,])(?P<value>[+-]?(?:'+AMOUNT_NUMBER+r'[ \t]*(?:억|만|천)[ \t]*){1,3}(?:'+
-    AMOUNT_NUMBER+r')?|[+-]?'+AMOUNT_NUMBER+r')[ \t]*(?:원|KRW)(?![가-힣A-Za-z0-9])',re.I)
+    AMOUNT_NUMBER+r')?|[+-]?'+AMOUNT_NUMBER+r')[ \t]*'
+    r'(?:원(?=$|[^가-힣A-Za-z0-9]|(?:을|은|이|에|도|만|과|부터|까지|으로)(?=$|[^가-힣A-Za-z0-9]))'
+    r'|KRW(?![A-Za-z0-9]))',re.I)
 # Named subjects with a recognized two/three-syllable surname form and a
 # person-specific action. Arbitrary unlabeled names are not reliably identified.
 PERSON_SUBJECT=re.compile(
