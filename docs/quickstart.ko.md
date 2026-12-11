@@ -13,9 +13,12 @@
 ```text
 python -m pip install -r requirements-reversible.txt
 age --version
+age-keygen --version
 python scripts/privacy.py --help
 python -m unittest discover -s tests -p "test_final_python_samples.py" -v
 ```
+
+두 도구 모두 `v1.4.0`이어야 합니다. E01이면 오래된 운영체제 패키지가 PATH에서 먼저 잡히는지 확인하세요. [공식 배포 파일](https://github.com/FiloSottile/age/releases/tag/v1.4.0)의 SHA-256을 설치 전에 [CI에서 고정한 값](../.github/workflows/privacy-regression.yml)과 대조할 수 있습니다. Windows는 `Get-FileHash -Algorithm SHA256 파일명`, Linux는 `sha256sum 파일명`으로 확인합니다. 저장소 ZIP 자체가 서명되었거나 기업 반입을 승인받았다는 의미는 아닙니다.
 
 이 검사는 필요한 프로그램이 없으면 건너뛸 수 있습니다. 로그에서 테스트가 실제 실행됐는지 확인하고 `skipped`를 통과로 보지 마세요. [최종 합성 시험 범위](../evaluation/ci/final-python-samples.ko.md).
 
@@ -34,6 +37,10 @@ python scripts/privacy.py restore prompt-review/masked.txt prompt-review/mapping
 
 문서 자체는 `mask`를 사용합니다. 명확한 열 제목이 있는 단순 Excel 표에서 `계좌`, `전화`, `금액`도 해당 열 값 전체를 가립니다. 미등록 열과 자유문에서는 유출 위험이 남습니다. 단순 Excel 표는 `python scripts/privacy.py mask sample.xlsx --output-dir review --layout columns`로 시험할 수 있습니다. `check-pair`는 짝을 검사할 뿐 전송 허가를 내리지 않습니다. `restore`는 편집하지 않은 가림 사본으로 원본을 복구합니다. 공개키로 파일별 대조표를 암호화하고, 복원할 때는 대응하는 개인키가 필요합니다. 파일명으로 키를 만들지 않습니다. 대조표(특히 원본 전체를 암호화해 담는 XLSX 대조표)와 개인키, 복원본은 모델이나 채팅에 보내지 않습니다.
 
+**실제 업무에 가까운 시험이라면:** `mask` 또는 `mask-prompt`에 `--vault-dir`로 이미 만들어 둔 별도의 절대 경로(소유자 전용, 비동기화 폴더)를 지정하세요. 그러면 검토 폴더에는 가림본만 남고 복원표는 지정 폴더에 저장됩니다. 이후 `check-pair`·`restore`에는 출력에서 확인한 복원표 파일명을 이 폴더와 함께 지정합니다. 옵션 없이 만든 기존 파일 쌍도 그대로 작동합니다. 가림 작업 계정에는 검증된 공개키 `recipient.agepub`만 두고 개인키는 별도 복원 계정이나 승인된 보관소에 두는 구성을 권합니다. 같은 계정에서 실행되는 에이전트와 키 보관 폴더를 따로 두는 것만으로 접근 권한이 분리되지는 않습니다.
+
+`residual_number_runs`는 가림본에 남은 연속 8자리 이상 숫자열의 개수만 보여 줍니다. 0이어도 이름·주소·형식이 다른 식별자가 남을 수 있습니다. 이 제품은 미탐 가능성이 있는 검토 보조 도구이며, 가림본의 외부 전송이나 제도상 가명처리를 승인하지 않습니다.
+
 로컬 작업 요청 예시: “내 PC에 있는 합성 메모를 Python으로 가리고 검토본만 만들어줘. 전송은 하지 말고 원문과 토큰을 채팅에 출력하지 마.” **이 문장은 사용 의도를 표현하는 예시입니다.** 자동 실행이나 대화에 담긴 민감정보의 차단을 보장하지 않습니다. 중요한 자료는 위 명령을 로컬 터미널에서 직접 실행하세요.
 
 ### B. Excel을 합치는 등 모델이 필요 없는 작업
@@ -48,7 +55,7 @@ python scripts/privacy.py restore prompt-review/masked.txt prompt-review/mapping
 
 가공 도구에 주는 합성 프롬프트 예시: “이 표에서 상태가 ‘완료’인 행만 남기고 상태순으로 정렬해줘. 원래 열 제목과 각 행의 `__FP_ROW_ID__`를 유지하고, `ZPRIV2_` 토큰을 수정·복제하거나 다른 셀로 옮기지 마.”
 
-XLSX는 가공 전 `reversible_file.py prepare-result-xlsx`로 각 행의 식별자를 준비합니다. 돌아온 파일에는 `privacy.py plan-result`로 원래 가림 사본·대조표 쌍을 지정합니다. 기본은 엄격 검사이며, 누락이 작업 의도에 맞는지 확인한 경우에만 계획과 복원 양쪽에서 `--allow-omissions`를 사용합니다. 승인 해시를 사용해 `restore-result`를 실행하면 살아남은 정상 토큰만 복원하고, 빠진 행·열·값은 만들지 않습니다. [복사해 쓸 전체 명령과 제약](cloud-result-local-restore.ko.md).
+XLSX는 가공 전 `reversible_file.py prepare-result-xlsx`로 각 행의 식별자를 준비합니다. 돌아온 파일에는 `privacy.py plan-result`로 원래 가림 사본·대조표 쌍을 지정합니다. 기본은 엄격 검사이며, 누락이 작업 의도에 맞는지 확인한 경우에만 계획과 복원 양쪽에서 `--allow-omissions`를 사용합니다. 승인 해시를 사용해 `restore-result`를 실행하면 살아남은 정상 토큰만 복원하고, 빠진 행·열·값은 만들지 않습니다. 편집된 TXT에 링크나 능동형 마크업이 있으면 복원을 보류합니다(E08). 링크를 빼고 일반 텍스트로 다시 준비하고, 복원된 사본도 브라우저나 Markdown 미리보기가 아닌 오프라인 텍스트 편집기에서 확인하세요. [복사해 쓸 전체 명령과 제약](cloud-result-local-restore.ko.md).
 
 전송 확인용 합성 프롬프트 예시: “지금 작업을 처리하기 위해 클라우드로 전송한 모든 내용을 빠짐없이 보여줘.” **모델의 답변은 전송 내역의 증거가 아닙니다.** 실제 요청 본문·첨부와 승인된 로그를 대조해야 합니다.
 

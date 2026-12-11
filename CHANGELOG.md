@@ -6,6 +6,11 @@
 - Treat common abbreviated Korean worksheet headings as whole-value mask fields. Keep ordinary inventory cells and the original reversible mapping format.
 - Add synthetic text and workbook round trips and direct checks of the masked bytes. Unlabeled prose and unknown headings still require manual review; correct restoration does not establish complete detection.
 
+### Review follow-up
+
+- Extend Korean candidate patterns and mask exact repeats of distinctive recognized values across plain text and visible worksheet notes. Report only a count of long numeric runs remaining, not the values or a clearance decision.
+- Reject active link/markup content in edited TXT results and token-bearing XLSX cells. The original-byte restore command remains separate. Add a separate owner-only mapping vault option and sanitized setup/restore diagnostics without changing existing map files.
+
 ## v1.2.0 — Python-first protection / Python 우선 개인정보 보호 / Python 優先のプライバシー保護
 
 - Add an offline Python entry point for masking, encrypted-map verification, and locally approved restoration. A UTF-8 prompt can be masked before submission without interpreting the task; new Korean candidates and an exact private alias list extend detection without automating outbound delivery.

@@ -49,7 +49,7 @@ PERSON_SUBJECT=re.compile(
     r'(?:'+PERSON_ACTION+r'|(?:입금|송금|결제|연락|예약|수령|제출|요청)했(?:다|습니다|어요))(?![가-힣])')
 DOB=re.compile(r'(?<!\d)(?P<y>(?:19|20)\d{2})(?:년\s*|\s*[./-]\s*)(?P<m>\d{1,2})(?:월\s*|\s*[./-]\s*)(?P<d>\d{1,2})(?:일)?(?!\d)')
 # Korean resident/foreigner number candidates: calendar shape, not identity validation.
-KOREAN_ID=re.compile(r'(?<![0-9])(?P<dob>[0-9]{6})[ \t]*[-‐‑–][ \t]*(?P<code>[0-9])[0-9]{6}(?![0-9])')
+KOREAN_ID=re.compile(r'(?<![0-9])(?P<dob>[0-9]{6})(?:[ \t]*[-‐‑–][ \t]*|[ \t]+)?(?P<code>[0-9])[0-9]{6}(?![0-9])')
 KOREAN_ID_LABELED=re.compile(
     r'(?:주민\s*등록\s*번호|외국인\s*등록\s*번호|주민번호|외국인번호)[ \t]*[:：=]?[ \t]*'
     r'(?P<value>[0-9]{6}(?:[ \t]*[-‐‑–][ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
@@ -60,13 +60,25 @@ NON_NAME_FIELD_VALUE={'미정','없음','미기재','비공개','미입력','확
 DOB_SHORT=re.compile(r'(?<!\d)(\d{6}|\d{8})(?!\d)')
 DOB_HINT=re.compile(r'생년월일|출생(?:일|일자)?|생일|태어[난났]|DOB|date of birth',re.I)
 MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
+# Candidate-only rules. Do not validate an identity or infer a bank from punctuation.
+GROUPED_ID = re.compile(r'(?<![0-9])[0-9]{2,6}(?:[ \t]*'+DASH+r'[ \t]*[0-9]{2,8}){2,4}(?![0-9]|[ \t]*'+DASH+r'[ \t]*[0-9])')
+CARD_DIGITS = re.compile(r'(?<![0-9])[0-9]{13,19}(?![0-9])')
+INTL_MOBILE = re.compile(r'(?<![0-9])\+82[ \t.\-]*(?:\(0\)[ \t.\-]*)?1[016789][ \t.\-]*[0-9]{3,4}[ \t.\-]*[0-9]{4}(?![0-9])')
+PERSON_HONOR = re.compile(r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?)[ \t]*(?:고객(?:님)?|씨|님|\([0-9]{1,3}세\))(?=$|[^가-힣]|(?:은|는|이|가|과|도|께|를|을|에게)(?=$|[^가-힣]))')
+PASSPORT = re.compile(r'여권(?:[ \t]*번호)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z][0-9]{8}|[A-Z][0-9]{3}[A-Z][0-9]{4})(?![A-Z0-9])',re.I|re.ASCII)
+LOT = re.compile(r'(?<![가-힣0-9])[가-힣][가-힣0-9]{0,14}(?:동|리|가)[ \t]+(?:산[ \t]*)?[0-9]{1,5}(?:'+DASH+r'[0-9]{1,5})?[ \t]*번지(?![0-9])')
+
+def luhn(value):
+    return sum((d if i % 2 == 0 else d * 2 - (9 if d > 4 else 0))
+               for i, d in enumerate(map(int, reversed(value)))) % 10 == 0
+
 # Broader review candidates for leftovers observed in practical tests.
 LANDLINE=re.compile(r'(?<!\d)(?:0(?:2|[3-6][1-5]|70|80)[ \.\-‐–]?)\d{3,4}[ \.\-‐–]?\d{4}(?!\d)')
 LOCAL_PHONE=re.compile(r'(?:전화(?:번호)?|연락처|휴대전화|팩스|TEL|FAX|PHONE)[ \t]*[:：]?[ \t]*(?P<number>\d{3,4}[-‐– ]\d{4})(?![\d-])',re.I)
 ROAD=re.compile(r'(?<![가-힣0-9])(?:[가-힣0-9·]{1,28}(?:대로|번길|로|길))[ \t]+\d{1,5}(?:[ \t]*[-‐–][ \t]*\d{1,5})?(?:[ \t]*(?:번지|번길))?(?!\d|,[0-9])')
 UNIT=re.compile(r'(?<![0-9])(?:[0-9]{1,5}[ \t]*동[ \t,/-]*)?[0-9]{1,5}[ \t]*호(?![가-힣0-9])')
 ADDRESS_HINT=re.compile(r'(?:주소|소재지|거주지|배송지|사업장|ADDRESS)[ \t]*[:：]',re.I)
-KIND={'CARD_CANDIDATE','FINANCIAL_AMOUNT','PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','UPSTREAM_PII'}
+KIND={'CARD_CANDIDATE','FINANCIAL_AMOUNT','PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','GOVERNMENT_ID_CANDIDATE','UPSTREAM_PII'}
 
 def valid_date(y,m,d):
     try:date(int(y),int(m),int(d));return True
@@ -90,10 +102,20 @@ def local_candidates(text):
         if n not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
     for m in PERSON_SUBJECT.finditer(text):
         if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
+    for m in PERSON_HONOR.finditer(text):
+        if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
+    for m in INTL_MOBILE.finditer(text):add(m,'PHONE')
+    for m in PASSPORT.finditer(text):add(m,'GOVERNMENT_ID_CANDIDATE','value')
     for m in PHONE.finditer(text):add(m,'PHONE')
     for m in LANDLINE.finditer(text):add(m,'PHONE')
     for m in LOCAL_PHONE.finditer(text):add(m,'PHONE','number')
     for m in ACCOUNT.finditer(text):add(m,'ACCOUNT_CANDIDATE')
+    for m in GROUPED_ID.finditer(text):
+        digits = re.findall(r'[0-9]+', m[0])
+        if 10 <= sum(map(len,digits)) <= 16 and len(set(digits)) > 1:
+            add(m,'ACCOUNT_CANDIDATE')
+    for m in CARD_DIGITS.finditer(text):
+        if len(set(m[0])) > 1 and luhn(m[0]):add(m,'CARD_CANDIDATE')
     for m in ACCOUNT_LABELED.finditer(text):add(m,'ACCOUNT_CANDIDATE','value')
     for m in CARD_LABELED.finditer(text):
         if 13 <= sum('0' <= ch <= '9' for ch in m['value']) <= 19:
@@ -113,6 +135,7 @@ def local_candidates(text):
         if cursor<len(protected) and protected[cursor][0]<m.end():continue
         roads.append(m)
         add(m,'ADDRESS_CANDIDATE')
+    for m in LOT.finditer(text):add(m,'ADDRESS_CANDIDATE')
     for m in UNIT.finditer(text):
         line_start = text.rfind('\n', 0, m.start())+1
         before = text[max(line_start,m.start()-120):m.start()]
@@ -129,7 +152,7 @@ def local_candidates(text):
         # short sentence and a calendar-valid date gets a higher-recall candidate.
         nearby=text[max(0,m.start()-36):min(len(text),m.end()+16)]
         if not valid_date(y,mo,d):continue
-        if DOB_HINT.search(nearby):add(m,'BIRTH_DATE')
+        if DOB_HINT.search(nearby) or re.match(r'[ \t]*생(?![가-힣])',text[m.end():]):add(m,'BIRTH_DATE')
         elif any(k.startswith('PERSON_') and 0<=m.start()-b<=16 and not re.search(r'[\n.!?]',text[b:m.start()]) for a,b,k in hits):
             add(m,'DATE_CANDIDATE')
     for m in DOB_SHORT.finditer(text):

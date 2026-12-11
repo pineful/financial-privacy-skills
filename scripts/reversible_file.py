@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from ko_text_review import local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
 from structured_review import field, normalize
+from result_rehydration import UnsafeResultText
 
 MAX_SOURCE = 500_000
 MAX_ARTIFACT = 12_000_000
@@ -34,6 +35,12 @@ WINDOWS = sys.platform == 'win32'
 RECIPIENT = re.compile(r'age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1800,2400}\Z')
 TOKEN = re.compile(r'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END\Z')
 HEX = re.compile(r'[0-9a-f]{64}\Z')
+ISSUED_TOKEN = re.compile(r'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END')
+RESIDUAL_NUMBERS = re.compile(r'(?<![0-9])[0-9]{8,}(?![0-9])')
+
+def residual_number_runs(text):
+    # Report a count, never the values. Not a clearance signal.
+    return sum(1 for _ in RESIDUAL_NUMBERS.finditer(ISSUED_TOKEN.sub(' ',text)))
 
 def digest(value):
     return hashlib.sha256(value).hexdigest()
@@ -84,13 +91,23 @@ def write_new(path, data):
     finally:
         os.unlink(temp)
 
+class CryptoDependencyError(ValueError):
+    """Missing or incompatible local binary; do not expose paths or stderr."""
+
 def crypto(program, args=(), payload=None):
     binary = shutil.which(program)
     if not binary:
-        raise ValueError('age 1.4 required')
+        raise CryptoDependencyError('verified age runtime required')
     if WINDOWS:
         from windows_local_security import require_local
         binary = str(require_local(Path(binary)))
+    try:
+        version = subprocess.run([binary,'--version'],stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,check=False)
+    except (OSError,subprocess.TimeoutExpired):
+        raise CryptoDependencyError('verified age runtime required') from None
+    if version.returncode or version.stdout.strip() != b'v1.4.0':
+        raise CryptoDependencyError('verified age runtime required')
     p = subprocess.run([binary,*args], input=payload, stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE, timeout=25, check=False)
     if p.returncode or not 0 < len(p.stdout) <= MAX_ARTIFACT:
@@ -148,7 +165,63 @@ DONG_PREFIX = re.compile(
     r'[가-힣][가-힣0-9]{0,19}동(?=$|[ \t,])')
 
 
-def offsets_plain(s, extra, address_policy='mask', *, prompt=False):
+# Propagate only distinctive local values, not arbitrary dates, amounts or
+# entire memo cells. The index avoids one document scan per distinct value.
+PROPAGATED_KINDS = {'PERSON_CONTEXT', 'PHONE', 'ACCOUNT_CANDIDATE',
+                    'CARD_CANDIDATE', 'KOREAN_ID_CANDIDATE', 'GOVERNMENT_ID_CANDIDATE', 'EMAIL'}
+PROPAGATED_FIELDS = {'NAME', 'ACCOUNT', 'CARD', 'PHONE', 'IDENTIFIER'}
+NAME_TAIL = re.compile(r'(?:고객(?:님)?|씨|님|에게|께서|으로|이랑|와|과|을|를|은|는|이|가|도|께|만)(?![가-힣])')
+PROBE_WORD = re.compile(r'[가-힣]{2,}|[0-9]+|[A-Za-z0-9_]+')
+
+def index_values(values):
+    from ko_text_review import NON_NAME_FIELD_VALUE, NOT_PERSON
+    index = {}
+    for value in values:
+        value = value.strip()
+        if not 3 <= len(value) <= 120:
+            continue
+        if re.fullmatch(r'[가-힣]{3,6}',value):
+            if value in NOT_PERSON | NON_NAME_FIELD_VALUE:
+                continue
+        elif len(value) < 8 or not (sum(c.isascii() and c.isdigit() for c in value) >= 8
+                  or re.fullmatch(r'[\w.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',value)
+                  or re.fullmatch(r'[A-Za-z][0-9]{3}[A-Za-z][0-9]{4}',value)):
+            continue
+        if not PROBE_WORD.match(value):
+            # Punctuation-leading values remain covered by their direct rules.
+            continue
+        key = value[:3] if re.fullmatch(r'[가-힣]+',value) else value[:8]
+        index.setdefault(key,set()).add(value)
+    if sum(map(len,index.values())) > MAX_SLOTS or any(len(v)>512 for v in index.values()):
+        raise ValueError('too many repeated candidate values to review safely')
+    return index
+
+def repeated_values(text, index):
+    if not index:
+        return
+    for start in range(len(text)-2):
+        width = 3 if re.fullmatch(r'[가-힣]',text[start]) else 8
+        if not (choices := index.get(text[start:start+width])):
+            continue
+        for value in choices:
+            if not text.startswith(value,start):
+                continue
+            end = start+len(value)
+            before = text[start-1] if start else ''
+            after = text[end] if end < len(text) else ''
+            if re.fullmatch(r'[가-힣]+',value):
+                if re.fullmatch(r'[가-힣]',before):
+                    continue
+                if re.fullmatch(r'[가-힣]',after) and not NAME_TAIL.match(text,end):
+                    continue
+            elif re.fullmatch(r'[0-9]',value[0]) and re.fullmatch(r'[0-9]',value[-1]):
+                if re.fullmatch(r'[0-9]',before) or re.fullmatch(r'[0-9]',after):
+                    continue
+            elif re.fullmatch(r'[A-Za-z0-9_]',before) or re.fullmatch(r'[A-Za-z0-9_]',after):
+                continue
+            yield start,end,False
+
+def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_index=None):
     if address_policy not in ADDRESS_POLICIES:
         raise ValueError('unsupported address policy')
     fields = list(NOTE_FIELD.finditer(s))
@@ -161,6 +234,7 @@ def offsets_plain(s, extra, address_policy='mask', *, prompt=False):
             raise ValueError('address exceptions require a one-line-per-field note')
     exceptions = []
     whole = []
+    seeds = []
     for line in fields:
         key, value = line['key'].strip(),line['value']
         a,b = line.span('value')
@@ -185,15 +259,24 @@ def offsets_plain(s, extra, address_policy='mask', *, prompt=False):
             # whole-text scan below still examines every value under it.
             continue
         elif field(key)!='UNKNOWN':
+            if field(key) in PROPAGATED_FIELDS:
+                seeds.append(value)
             whole.append((a,b,False))
         else:
             whole.append((*line.span(),False))
     # Only suppress the ADDRESS rule inside the requested address field.
     # Phone, email, and independently reviewed local spans still win.
-    whole.extend((a,b,False) for a,b,kind in local_candidates(s)
+    candidates = local_candidates(s)
+    whole.extend((a,b,False) for a,b,kind in candidates
                  if kind != 'ADDRESS_CANDIDATE' or not any(lo<=a and b<=hi for lo,hi in exceptions))
     if extra:
-        whole.extend((a,b,False) for a,b,_ in imported_candidates(s,extra))
+        imported = imported_candidates(s,extra)
+        whole.extend((a,b,False) for a,b,_ in imported)
+        candidates.extend(imported)
+    seeds.extend(s[a:b] for a,b,kind in candidates if kind in PROPAGATED_KINDS)
+    whole.extend(repeated_values(s,index_values(seeds)))
+    if workbook_index:
+        whole.extend(repeated_values(s,workbook_index))
     return whole
 
 def supplied_terms(text, terms):
@@ -366,7 +449,7 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
     return masked,{'format':RECEIPT,'job':job,'suffix':suffix,'masked_sha256':digest(masked),
                    'original_sha256':digest(raw),'slots':m}
 
-def make_xlsx_mask(raw, layout):
+def make_xlsx_mask(raw, layout, *, stats=None):
     from reversible_xlsx import project_xlsx
     job = secrets.token_hex(16)
     slots = []
@@ -382,15 +465,23 @@ def make_xlsx_mask(raw, layout):
         slots.append({'token': t, 'original': original})
         return t
 
+    workbook_index = {}
+
+    def collect(values):
+        workbook_index.update(index_values(values))
+
     def cell(text):
         parts = []
         pos = 0
-        for a, b, _ in merged_hits(offsets_plain(text, None)):
+        for a, b, _ in merged_hits(offsets_plain(text, None, workbook_index=workbook_index)):
             parts.extend((text[pos:a], token(text[a:b])))
             pos = b
-        return ''.join(parts) + text[pos:]
+        result = ''.join(parts) + text[pos:]
+        if stats is not None:
+            stats['residual_number_runs'] += residual_number_runs(result)
+        return result
 
-    masked = project_xlsx(raw, cell, layout=layout, redact_value=token)
+    masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect)
     if not slots:
         raise ValueError('no workbook candidates; human review required')
     return masked, {'format': XLSX_RECEIPT, 'job': job, 'suffix': '.xlsx',
@@ -398,7 +489,25 @@ def make_xlsx_mask(raw, layout):
                     'slots': slots, 'original_workbook': base64.b64encode(raw).decode('ascii')}
 
 
-def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None):
+def private_vault(vault, directory):
+    if not vault.is_absolute() or vault.is_symlink():
+        raise ValueError('separate private vault required')
+    if WINDOWS:
+        from windows_local_security import require_local, check_private
+        vault = require_local(vault)
+        check_private(vault)
+    else:
+        info = vault.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('separate private vault required')
+    vault = vault.resolve(strict=True)
+    preview = directory.resolve()
+    if not vault.is_dir() or preview == vault or preview in vault.parents:
+        raise ValueError('separate private vault required')
+    return vault
+
+
+def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None):
     ext=path.suffix.lower()
     if prompt and (ext != '.txt' or address_policy != 'mask'):
         raise ValueError('unsupported prompt format or policy')
@@ -407,34 +516,41 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
     if WINDOWS:
         from windows_local_security import require_local, restrict_private
         directory = require_local(directory)
+    vault = private_vault(vault_dir,directory) if vault_dir is not None else None
     raw=read_regular(path,MAX_WORKBOOK if ext == '.xlsx' else MAX_SOURCE)
     if source_sha256 is not None and (not HEX.fullmatch(source_sha256) or digest(raw)!=source_sha256):
         raise ValueError('changed staged source')
     pub=recipient(read_regular(config()/'recipient.agepub',4096))
+    stats = {'residual_number_runs': 0}
     if ext == '.xlsx':
         if context:raise ValueError('context spans unsupported for workbook')
-        masked,receipt=make_xlsx_mask(raw,layout)
+        masked,receipt=make_xlsx_mask(raw,layout,stats=stats)
     else:
         extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
         terms=read_regular(term_file,32_768).decode('utf-8-sig') if term_file else None
         masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
                                  address_policy=address_policy,prompt=prompt,terms=terms)
+        stats['residual_number_runs'] = residual_number_runs(masked.decode('utf-8'))
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
     directory.mkdir(mode=0o700,parents=False,exist_ok=False)
     # Expose the complete ciphertext before atomically exposing the complete preview.
-    target=directory/'mapping.age'
+    map_name = 'mapping.age' if vault is None else receipt['job']+'.age'
+    target = (directory if vault is None else vault)/map_name
+    map_created = False
     try:
         if WINDOWS:
             restrict_private(directory)
         write_new(target,sealed)
+        map_created = True
         write_new(directory/('masked'+ext),masked)
     except Exception:
-        target.unlink(missing_ok=True)
+        if map_created:
+            target.unlink(missing_ok=True)
         directory.rmdir()
         raise
-    result = {'state':('REVIEW_REQUIRED' if address_policy=='mask' else 'LOCAL_ONLY'),'mapping':'mapping.age','masked':'masked'+ext,'masked_spans':len(receipt['slots'])}
+    result = {'state':('REVIEW_REQUIRED' if address_policy=='mask' else 'LOCAL_ONLY'),'mapping':map_name,'mapping_location':('PRIVATE_VAULT' if vault is not None else 'PREVIEW_DIRECTORY'),'masked':'masked'+ext,'masked_spans':len(receipt['slots']), **stats}
     if prompt:
         result['prompt_preview'] = 'MANUAL_REVIEW_ONLY'
     if ext == '.xlsx':
@@ -581,11 +697,13 @@ def main():
     m=modes.add_parser('mask');m.add_argument('source',type=Path);m.add_argument('--output-dir',type=Path,required=True)
     m.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
     m.add_argument('--local-context-spans',type=Path)
+    m.add_argument('--vault-dir',type=Path,help='Absolute existing private nonsynced directory for the encrypted mapping')
     m.add_argument('--expected-source-sha256',help=argparse.SUPPRESS)
     m.add_argument('--address-policy',choices=ADDRESS_POLICIES,default='mask')
     mp=modes.add_parser('mask-prompt'); mp.add_argument('source',type=Path)
     mp.add_argument('--output-dir',type=Path,required=True)
     mp.add_argument('--local-context-spans',type=Path)
+    mp.add_argument('--vault-dir',type=Path,help='Absolute existing private nonsynced directory for the encrypted mapping')
     mp.add_argument('--local-sensitive-terms',type=Path,help='Exact private aliases, one per line; stays local')
     c=modes.add_parser('check-pair');c.add_argument('masked',type=Path);c.add_argument('mapping',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
@@ -611,9 +729,10 @@ def main():
     try:
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
-        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256)
+        elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256,
+                                    vault_dir=a.vault_dir)
         elif a.cmd=='mask-prompt':ans=mask(a.source,a.output_dir,'auto',a.local_context_spans,prompt=True,
-                                                term_file=a.local_sensitive_terms)
+                                                term_file=a.local_sensitive_terms,vault_dir=a.vault_dir)
         elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
         elif a.cmd=='prepare-result-xlsx':
@@ -627,6 +746,31 @@ def main():
                 expected=getattr(a,'approval_digest',None), output=getattr(a,'output',None),
                 confirmed=getattr(a,'confirm_local_restore',False),
                 allow_omissions=a.allow_omissions)
+    except CryptoDependencyError:
+        print('BLOCKED_REVIEW_REQUIRED E01: age and age-keygen v1.4.0 required.',file=sys.stderr)
+        return 2
+    except UnsafeResultText:
+        print('BLOCKED_REVIEW_REQUIRED E08: edited result must not contain links or active markup.',file=sys.stderr)
+        return 2
+    except (FileNotFoundError,UnicodeDecodeError,ValueError) as exc:
+        if isinstance(exc,FileNotFoundError):
+            detail = 'E02: a required local input or key file was not found.'
+        elif isinstance(exc,UnicodeDecodeError):
+            detail = 'E04: this input is not valid UTF-8; check the format and protection.'
+        else:
+            detail = {
+                'unsupported reversible format':'E03: this file format is not supported.',
+                'no verified candidates, or too many':'E06: no verified candidates or candidate limit reached; review locally.',
+                'no workbook candidates; human review required':'E06: no verified candidates; review locally.',
+                'result changed since approval':'E07: the result or selected pairs changed since approval.',
+                'wrong or edited workbook pair':'E07: original masking and map do not match.',
+                'wrong, edited, or unsupported pair':'E07: original masking and map do not match.',
+                'paired format mismatch':'E07: the selected file and map formats do not match.',
+                'separate private vault required':'E09: use an existing separate owner-only directory.',
+            }.get(exc.args[0] if len(exc.args)==1 and isinstance(exc.args[0],str) else None,
+                  'verify local key setup, supported source, and exact file pair.')
+        print('BLOCKED_REVIEW_REQUIRED '+detail,file=sys.stderr)
+        return 2
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2
