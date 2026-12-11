@@ -37,7 +37,7 @@ RECIPIENT = re.compile(r'age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1800,2400}\Z'
 TOKEN = re.compile(r'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END\Z')
 HEX = re.compile(r'[0-9a-f]{64}\Z')
 ISSUED_TOKEN = re.compile(r'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END')
-RESIDUAL_NUMBERS = re.compile(r'(?<![0-9])[0-9]{8,}(?![0-9])')
+RESIDUAL_NUMBERS = re.compile(r'(?<![0-9])(?:[0-9]{6}[ \t]*[-‐‑‒–−.][ \t]*[0-9]{7}(?![0-9])|[0-9]{8,}(?![0-9]))')
 
 def residual_number_runs(text):
     # Report a count, never the values. Not a clearance signal.
@@ -240,7 +240,10 @@ def known_note_metadata(key, value):
     label = normalize(key)
     v = value.strip()
     if label in ('상품','상품유형','상품종류'):
-        return v in _GENERAL_PRODUCTS
+        if v in _GENERAL_PRODUCTS:
+            return True
+        m = re.fullmatch(r'(정기예금|정기적금)[ \t]+([1-9][0-9]?)[ \t]*개월',v)
+        return m is not None and 1 <= int(m[2]) <= 60
     if label in ('금리','적용금리','이율'):
         return re.fullmatch(r'(?:연[ \t]*)?(?:100|[0-9]{1,2})(?:\.[0-9]{1,3})?[ \t]*%',v) is not None
     if label in ('상담일시','상담일자','상담일','상담시간'):
@@ -532,7 +535,7 @@ def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_s
         result = ''.join(parts) + text[pos:]
         if stats is not None:
             stats['residual_number_runs'] += residual_number_runs(result)
-            stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(result)
+            stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(text)
         return result
 
     masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect, keep_amount=None if mask_amounts else is_plain_amount,
@@ -631,7 +634,7 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
         masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
                                  address_policy=address_policy,prompt=prompt,terms=terms,mask_amounts=mask_amounts,review_note_spans=review_note_spans)
         stats['residual_number_runs'] = residual_number_runs(masked.decode('utf-8'))
-        stats['customer_name_review_candidates'] = count_uncertain_customer_names(masked.decode('utf-8'))
+        stats['customer_name_review_candidates'] = (count_uncertain_customer_names(raw.decode('utf-8')) if ext in {'.txt','.md','.markdown'} else 0)
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
@@ -894,6 +897,8 @@ def main():
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2
+    if ans.get('customer_name_review_candidates') or ans.get('residual_number_runs') or ans.get('note_policy'):
+        print('REVIEW_REQUIRED: Confirm candidate masks and review all retained text before sharing.',file=sys.stderr)
     print(json.dumps({**ans,'network_guard':guard}))
     return 3 if ans['state'] == 'BLOCKED_INCOMPLETE_RESULT' else 0
 

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Distinguish ambiguous Korean business labels from confidently identified names, and ordinary branch-location references from customer addresses. Summarize remaining ambiguous name candidates by count without logging the text.
+- Distinguish ambiguous Korean business labels from confidently identified names, and ordinary branch-location references from customer addresses. Mask unresolved two-character customer-name candidates before rendering a preview, reporting a review count without logging the text. Add narrower patterns for dotted Korean IDs, compact identifiers, titled names, and building/unit and regional plate formats. Preserve explicitly labelled inquiry numbers and fixed-term generic products when no independent candidate overlaps.
 - Preserve strictly recognized consultation metadata; opt in to candidate-only review for TXT/XLSX note fields. Unknown TXT keys and direct identifier fields remain conservatively masked.
 - Accept a narrowly defined standalone versioned relative work path in plain edited text without relaxing active-link and token checks.
 

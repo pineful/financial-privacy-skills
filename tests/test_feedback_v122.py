@@ -17,7 +17,7 @@ class Feedback122(unittest.TestCase):
         for text in ordinary:
             with self.subTest(text=text):
                 self.assertFalse(any(k.startswith('PERSON') for a,b,k in local_candidates(text)))
-                self.assertGreater(count_uncertain_customer_names(text),0)
+                self.assertEqual(count_uncertain_customer_names(text),0)
         text = '하늘 고객님이 기다린다. 박하늘 고객님이 접수했다.\n고객명: 이하'
         self.assertNotIn('하늘 고객님', {text[a:b] for a,b,k in local_candidates(text)})
         got = {text[a:b] for a,b,k in local_candidates(text) if k.startswith('PERSON')}
