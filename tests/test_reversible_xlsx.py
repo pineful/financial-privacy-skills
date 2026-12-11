@@ -64,6 +64,22 @@ class TestXlsxProjection(unittest.TestCase):
         ])
         self.assertEqual(seen, ["NAME_CANARY", "PHONE_CANARY", "NAME4_CANARY", "1012345678"])
 
+    def test_short_korean_headers_mask_whole_values(self):
+        for layout in ("auto", "columns"):
+            with self.subTest(layout=layout):
+                wb = Workbook()
+                wb.active.append(("고객명", "계좌", "전 화", "금액", "업무상태"))
+                wb.active.append(("NAME_CANARY", "OPAQUE_ID", "OPAQUE_PHONE", 91723, "유지"))
+                wb.active.append(("금액", "계좌", "전화", 77123, "유지"))
+                masked = project_xlsx(package(wb), ordinary, layout=layout)
+                review = load_workbook(BytesIO(masked))
+                self.assertEqual(list(review.active.values)[1:],
+                                 [("[가림]", "[가림]", "[가림]", "[가림]", "유지")] * 2)
+                with ZipFile(BytesIO(masked)) as z:
+                    xml = z.read("xl/worksheets/sheet1.xml")
+                    for term in (b"OPAQUE_ID", b"OPAQUE_PHONE", b"91723", b"77123"):
+                        self.assertNotIn(term, xml)
+
     def test_auto_pairs_values_masked_but_inventory_values_retained(self):
         wb = Workbook()
         s = wb.active

@@ -188,6 +188,44 @@ class NativeCLI(unittest.TestCase):
         self.call('restore',job2/'masked.xlsx',job2/'mapping.age','--output',dst2,'--confirm-local-restore')
         self.assertEqual(src.read_bytes(),dst2.read_bytes())
 
+    def test_reported_residuals_encrypt_and_restore(self):
+        source=self.p/'synthetic-interleaved.txt'
+        source.write_bytes(('김하늘이 송금했다. 계좌 000-00-200001로 12,340,000원. '
+                            '다른 계좌는 000-0000-200002. 카드번호 0000-1111-2222-3333.').encode())
+        values=('김하늘','000-00-','200001','12,340,000','000-0000-200002',
+                '0000-1111-2222-3333')
+        for operation in ('mask','mask-prompt'):
+            dest=self.p/operation
+            self.call(operation,source,'--output-dir',dest,cfg=self.mask_cfg)
+            preview,mapping=dest/'masked.txt',dest/'mapping.age'
+            for value in values:
+                self.assertNotIn(value.encode(),preview.read_bytes())
+                self.assertNotIn(value.encode(),mapping.read_bytes())
+            self.assertIn('로 '.encode(),preview.read_bytes())
+            self.assertIn('원.'.encode(),preview.read_bytes())
+            restored=self.p/(operation+'-restored.txt')
+            self.call('restore',preview,mapping,'--output',restored,'--confirm-local-restore')
+            self.assertEqual(restored.read_bytes(),source.read_bytes())
+
+        source=self.p/'synthetic-short-labels.xlsx'
+        w=Workbook()
+        w.active.append(('고객명','계좌','전화','금액','상태'))
+        w.active.append(('합성고객','PRIVATE-ACCOUNT-ZQ','PRIVATE-TELEPHONE-ZQ',91723981,'대기'))
+        w.save(source)
+        for layout in ('auto','columns'):
+            dest=self.p/('short-headers-'+layout)
+            self.call('mask',source,'--output-dir',dest,'--layout',layout,cfg=self.mask_cfg)
+            preview,mapping=dest/'masked.xlsx',dest/'mapping.age'
+            with ZipFile(preview) as z:
+                xml=b'\n'.join(z.read(n) for n in z.namelist())
+            for value in (b'PRIVATE-ACCOUNT-ZQ',b'PRIVATE-TELEPHONE-ZQ',b'91723981'):
+                self.assertNotIn(value,xml)
+                self.assertNotIn(value,mapping.read_bytes())
+            self.assertIn('대기',load_workbook(io.BytesIO(preview.read_bytes())).active['E2'].value)
+            restored=self.p/('short-headers-'+layout+'-restored.xlsx')
+            self.call('restore',preview,mapping,'--output',restored,'--confirm-local-restore')
+            self.assertEqual(restored.read_bytes(),source.read_bytes())
+
 
 if __name__ == '__main__':
     unittest.main()

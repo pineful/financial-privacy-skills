@@ -1,5 +1,7 @@
 # Financial Privacy Skills
 
+**Korean masking update.** The local rules check more formatted bank accounts, grouped or labeled payment cards, KRW amounts and contextual name candidates. In simple Excel tables, recognized headings include `계좌` (account), `전화` (phone) and `금액` (amount); those value cells are masked as a whole. Unknown headers and unlabeled prose may still leave sensitive data behind. Inspect the exact copy before transmission.
+
 ## Python first
 
 Run `python scripts/privacy.py --help` from the repository root. Use `mask`, `check-pair`, and separately confirmed `restore` for reversible files. Keep workbook merging, summarizing and comparison in the caller’s workflow, not in this privacy layer. The existing commands and key/approval requirements are unchanged. No model, subagent, MCP, or login is required. Use optional subagents only to coordinate genuinely model-dependent work, with separately reviewed and authorized minimal inputs. A subagent does not isolate files or keys. Running the CLI on a cloud host means those files are already in that environment; it is not pre-upload masking on your PC.

@@ -32,7 +32,7 @@ python scripts/privacy.py check-pair prompt-review/masked.txt prompt-review/mapp
 python scripts/privacy.py restore prompt-review/masked.txt prompt-review/mapping.age --output recovered.txt --confirm-local-restore
 ```
 
-문서 자체는 `mask`를 사용합니다. 명확한 열 제목이 있는 단순 Excel 표는 `python scripts/privacy.py mask sample.xlsx --output-dir review --layout columns`로 시험할 수 있습니다. `check-pair`는 짝을 검사할 뿐 전송 허가를 내리지 않습니다. `restore`는 편집하지 않은 가림 사본으로 원본을 복구합니다. 공개키로 파일별 대조표를 암호화하고, 복원할 때는 대응하는 개인키가 필요합니다. 파일명으로 키를 만들지 않습니다. 대조표(특히 원본 전체를 암호화해 담는 XLSX 대조표)와 개인키, 복원본은 모델이나 채팅에 보내지 않습니다.
+문서 자체는 `mask`를 사용합니다. 명확한 열 제목이 있는 단순 Excel 표에서 `계좌`, `전화`, `금액`도 해당 열 값 전체를 가립니다. 미등록 열과 자유문에서는 유출 위험이 남습니다. 단순 Excel 표는 `python scripts/privacy.py mask sample.xlsx --output-dir review --layout columns`로 시험할 수 있습니다. `check-pair`는 짝을 검사할 뿐 전송 허가를 내리지 않습니다. `restore`는 편집하지 않은 가림 사본으로 원본을 복구합니다. 공개키로 파일별 대조표를 암호화하고, 복원할 때는 대응하는 개인키가 필요합니다. 파일명으로 키를 만들지 않습니다. 대조표(특히 원본 전체를 암호화해 담는 XLSX 대조표)와 개인키, 복원본은 모델이나 채팅에 보내지 않습니다.
 
 로컬 작업 요청 예시: “내 PC에 있는 합성 메모를 Python으로 가리고 검토본만 만들어줘. 전송은 하지 말고 원문과 토큰을 채팅에 출력하지 마.” **이 문장은 사용 의도를 표현하는 예시입니다.** 자동 실행이나 대화에 담긴 민감정보의 차단을 보장하지 않습니다. 중요한 자료는 위 명령을 로컬 터미널에서 직접 실행하세요.
 
