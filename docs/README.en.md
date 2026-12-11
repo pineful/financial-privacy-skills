@@ -24,7 +24,7 @@ Check the encrypted map before restoring: `python scripts/reversible_file.py che
 
 ## Reversible masking on your own computer
 
-The local CLI writes two separate artifacts: a **masked copy for review** and an **encrypted recovery file** (`mapping.age`). It does not call an AI API or upload files. Keep the original, private key, encrypted recovery file, and restored output out of cloud chat, logs, synchronization folders, and workspaces accessible to a hosted agent. The masked copy is a local review artifact; the supported optional outbound payload is the separately generated minimal projection. The CLI assumes a trusted, uncompromised PC and OS; it does not detect malware, protect against memory disclosure, verify sync settings, or enforce OS-level network blocking by default.
+The local CLI writes two separate artifacts: a **masked copy for review** and an **encrypted recovery file** (a per-file `JOB.age` in the private vault). It does not call an AI API or upload files. Keep the original, private key, encrypted recovery file, and restored output out of cloud chat, logs, synchronization folders, and workspaces accessible to a hosted agent. The masked copy is a local review artifact; the supported optional outbound payload is the separately generated minimal projection. The CLI assumes a trusted, uncompromised PC and OS; it does not detect malware, protect against memory disclosure, verify sync settings, or enforce OS-level network blocking by default.
 
 ### Install and try with synthetic files
 
@@ -40,7 +40,7 @@ py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
 py -3.12 scripts/privacy.py setup-local-keys
 py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\PrivateVault\JOB.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
 ```
 
 **Linux (shell):** run from the repository root. OS-level socket isolation is optional via `--strict-linux-isolation` before the subcommand and requires libseccomp.
@@ -51,7 +51,7 @@ PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_n
 
 python3.12 scripts/privacy.py setup-local-keys
 python3.12 scripts/privacy.py mask sample.xlsx --output-dir ./review-001
-python3.12 scripts/privacy.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
+python3.12 scripts/privacy.py restore ./review-001/masked.xlsx /private/vault/JOB.age --output ./restored.xlsx --confirm-local-restore
 ```
 
 ### How keys and recovery work
@@ -114,3 +114,5 @@ For one-field-per-line UTF-8 TXT notes only, choose `--address-policy mask` (def
 ### Review checks and separate map storage
 
 Use `--vault-dir` to write an encrypted map to a separate existing owner-only directory that is not synced. Keep the private identity on a separate authorized restore account or device for work use; folder separation alone does not protect against another process using the same account. A count of remaining long digit sequences is a review aid, not a safety result. Edited TXT containing links or active markup is held. Inspect restored results in a local plain-text editor. See the [installation and synthetic validation checklist](quickstart.ko.md).
+
+Replace the example `JOB.age` with the filename in the mask command’s `mapping` result. The default vault is `%LOCALAPPDATA%/financial-privacy/mappings` on Windows and `${XDG_CONFIG_HOME:-$HOME/.config}/financial-privacy/mappings` on Linux. Use `--vault-dir` for an existing private, non-synced directory. Amounts are preserved by default; use `--mask-amounts` when amounts are sensitive. Older `mapping.age` files can still be passed to restore. Keep the private key in a separate recovery account or approved offline backup; folder separation alone does not restrict software running as the same account.

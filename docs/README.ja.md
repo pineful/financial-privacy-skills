@@ -24,7 +24,7 @@
 
 ## 自分の PC で行う復元可能なマスキング
 
-ローカル CLI は、**確認用のマスキング済みファイル**と**暗号化した復元ファイル**（`mapping.age`）を別々に出力します。AI API を呼び出さず、ファイルもアップロードしません。原本、秘密鍵、復元ファイル、復元後のファイルは、クラウドチャットやログ、同期フォルダ、クラウド上のエージェントが開ける作業フォルダに置かないでください。マスキング済みファイルはローカル確認用です。承認のある外部処理で送信できる候補は、別途生成して送信直前に確認した最小限のデータだけです。このツールは PC と OS が侵害されていないことを前提とします。マルウェア感染、メモリからの漏えい、同期設定は検査せず、標準設定では OS レベルで通信を遮断しません。
+ローカル CLI は、**確認用のマスキング済みファイル**と**暗号化した復元ファイル**（専用の保管先に作成されるファイル別の `JOB.age`）を別々に出力します。AI API を呼び出さず、ファイルもアップロードしません。原本、秘密鍵、復元ファイル、復元後のファイルは、クラウドチャットやログ、同期フォルダ、クラウド上のエージェントが開ける作業フォルダに置かないでください。マスキング済みファイルはローカル確認用です。承認のある外部処理で送信できる候補は、別途生成して送信直前に確認した最小限のデータだけです。このツールは PC と OS が侵害されていないことを前提とします。マルウェア感染、メモリからの漏えい、同期設定は検査せず、標準設定では OS レベルで通信を遮断しません。
 
 ### インストールと合成データでの試用
 
@@ -40,7 +40,7 @@ py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
 py -3.12 scripts/privacy.py setup-local-keys
 py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\LocalWork\review-001\mapping.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\PrivateVault\JOB.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
 ```
 
 **Linux（シェル）:** リポジトリのルートで実行します。OS レベルでソケットを制限する場合はサブコマンドの前に `--strict-linux-isolation` を指定します（任意、libseccomp が必要）。
@@ -51,7 +51,7 @@ PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_n
 
 python3.12 scripts/privacy.py setup-local-keys
 python3.12 scripts/privacy.py mask sample.xlsx --output-dir ./review-001
-python3.12 scripts/privacy.py restore ./review-001/masked.xlsx ./review-001/mapping.age --output ./restored.xlsx --confirm-local-restore
+python3.12 scripts/privacy.py restore ./review-001/masked.xlsx /private/vault/JOB.age --output ./restored.xlsx --confirm-local-restore
 ```
 
 ### 鍵と復元の仕組み
@@ -114,3 +114,5 @@ python scripts/audio_auto.py SOURCE.wav PREVIEW.wav --model-dir LOCAL_MODEL_DIRE
 ### 確認手順と対応表の分離
 
 `--vault-dir` を指定すると、暗号化対応表を同期対象外の既存の所有者専用フォルダーへ保存できます。実務では秘密鍵を復元専用のアカウントまたは端末に保管してください。同じアカウント内でフォルダーを分けるだけでは権限の分離にはなりません。残った長い数字列の件数は確認の手がかりであり、外部送信の許可ではありません。リンクやアクティブなマークアップを含む編集済み TXT は復元を保留します。復元結果はローカルのテキストエディターで確認してください。[インストール・合成データ検証](quickstart.ko.md)
+
+例の `JOB.age` はマスキング結果の `mapping` に表示された名前に置き換えてください。既定の保管先は、Windows では `%LOCALAPPDATA%/financial-privacy/mappings`、Linux では `${XDG_CONFIG_HOME:-$HOME/.config}/financial-privacy/mappings` です。非同期の専用フォルダーを `--vault-dir` で指定できます。金額は既定では残るため、機密の場合は `--mask-amounts` を指定してください。既存の `mapping.age` も復元に使用できます。秘密鍵には別の復元専用アカウントか承認済みのオフライン保管先を使用してください。同じアカウントで実行するソフトウェアに対しては、フォルダーを分けるだけではアクセスを制限できません。

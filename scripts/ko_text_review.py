@@ -1,6 +1,8 @@
 """Local Korean text redaction draft; results are never a transfer approval."""
 import argparse
 import hashlib
+import ipaddress
+from bisect import bisect_right
 import json
 import re
 import sys
@@ -17,7 +19,9 @@ HONORIFICS='과장|차장|부장|팀장|실장|지점장|대리|사원|본부장
 SURNAMES='남궁|황보|제갈|선우|독고|서문|사공|[김이박최정강조윤장임한오서신권황안송유홍전고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용봉]'
 NOT_PERSON={'공지가','신한은행','우리은행','한국은행','자료','은행','서류','고객','해당','상담','상담고객','직원','팀원','사업자','담당자','관리자',
             '참석자','신청자','팀장','과장','대리','대상자','신청인','본인','문서','자료',
-            '파일','시스템','업체','당사','우리','신한','은행','그분','손님','모두','다리'}
+            '파일','시스템','업체','당사','우리','신한','은행','그분','손님','모두','다리','신규','연체','기존','우수','일반','휴면','잠재','법인','개인','중요','주요',
+            '해외','국내','방문','가망','불만','해지','미납','정상','장기','등록','미등록','신청','가입','첫','전체','신용',
+            '관련','보유','실명','명의','거래처','민원','관심','내부','외부','VIP','리스크','결제','거래','상환','승인','자동','변경','재등록','재방문','재가입','해당자','계약','보험','신규가입'}
 PERSON_ACTION=r'(?:왔(?:다|습니다|어요)|방문했(?:다|습니다|어요)|전화했(?:다|습니다|어요)|참석했(?:다|습니다|어요)|신청했(?:다|습니다|어요)|서명했(?:다|습니다|어요)|내방했(?:다|습니다|어요))'
 CONTEXT_NAME=re.compile(r'(?<![가-힣])(?P<name>[가-힣]{2,4}?)(?:이가|이는|이도|가|는|도)\s+(?:(?:직접|오늘|어제|먼저)\s+){0,2}'+PERSON_ACTION+r'(?![가-힣])')
 TITLE=re.compile(r'(?<![가-힣])(?:'+SURNAMES+r')[ \t]+(?:'+HONORIFICS+r')(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|에게|을|를)(?:\b|[^가-힣]))')
@@ -36,11 +40,15 @@ CARD_LABELED=re.compile(
     r'(?<![가-힣A-Za-z0-9])(?:신용[ \t]*|체크[ \t]*)?카드(?:[ \t]*번호)?(?:는|은|가|를)?'
     r'[ \t]*[:：=]?[ \t]*(?P<value>[0-9]{13,19}|[0-9]{4}(?:[ \t]*[-‐‑‒–− ][ \t]*[0-9]{3,6}){2,3})(?![0-9])')
 AMOUNT_NUMBER=r'(?:[0-9]{1,3}(?:,[0-9]{3}){1,5}|[0-9]{1,18})(?:\.[0-9]{1,2})?'
+MONEY = (r'[+-]?(?:(?:'+AMOUNT_NUMBER+r')[ \t]*억[ \t]*)?'
+         r'(?:(?:(?:[0-9]{1,4})[ \t]*천[ \t]*)?(?:'+AMOUNT_NUMBER+r'[ \t]*)?만[ \t]*)?'
+         r'(?:'+AMOUNT_NUMBER+r'[ \t]*(?:천[ \t]*)?)?')
+# Both value-only offsets (won remains readable) and whole-field policy use this grammar.
+MONEY_UNIT=r'(?:원|KRW)'
 AMOUNT=re.compile(
-    r'(?<![0-9,])(?P<value>[+-]?(?:'+AMOUNT_NUMBER+r'[ \t]*(?:억|만|천)[ \t]*){1,3}(?:'+
-    AMOUNT_NUMBER+r')?|[+-]?'+AMOUNT_NUMBER+r')[ \t]*'
-    r'(?:원(?=$|[^가-힣A-Za-z0-9]|(?:을|은|이|에|도|만|과|부터|까지|으로)(?=$|[^가-힣A-Za-z0-9]))'
-    r'|KRW(?![A-Za-z0-9]))',re.I)
+    r'(?<![0-9,가-힣])(?=[+-]?[0-9])(?P<value>'+MONEY+r')(?='+MONEY_UNIT+
+    r'(?=$|[^가-힣A-Za-z0-9]|(?:을|은|이|에|도|만|과|부터|까지|으로)(?=$|[^가-힣A-Za-z0-9])))',re.I)
+AMOUNT_FIELD=re.compile(r'(?=[+-]?[0-9])'+MONEY+r'[ \t]*(?:'+MONEY_UNIT+r')?',re.I)
 # Named subjects with a recognized two/three-syllable surname form and a
 # person-specific action. Arbitrary unlabeled names are not reliably identified.
 PERSON_SUBJECT=re.compile(
@@ -78,13 +86,35 @@ LOCAL_PHONE=re.compile(r'(?:전화(?:번호)?|연락처|휴대전화|팩스|TEL|
 ROAD=re.compile(r'(?<![가-힣0-9])(?:[가-힣0-9·]{1,28}(?:대로|번길|로|길))[ \t]+\d{1,5}(?:[ \t]*[-‐–][ \t]*\d{1,5})?(?:[ \t]*(?:번지|번길))?(?!\d|,[0-9])')
 UNIT=re.compile(r'(?<![0-9])(?:[0-9]{1,5}[ \t]*동[ \t,/-]*)?[0-9]{1,5}[ \t]*호(?![가-힣0-9])')
 ADDRESS_HINT=re.compile(r'(?:주소|소재지|거주지|배송지|사업장|ADDRESS)[ \t]*[:：]',re.I)
-KIND={'CARD_CANDIDATE','FINANCIAL_AMOUNT','PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','GOVERNMENT_ID_CANDIDATE','UPSTREAM_PII'}
+# Unlabeled locality-only strings require a district plus a neighborhood; a
+# lone “샘플동” is too ambiguous. Labeled fields in text use the same rule
+# family and explicit key/value fields receive additional structural handling.
+LOCALITY = re.compile(
+    r'(?<![가-힣0-9])(?:[가-힣]{2,14}(?:특별시|광역시|특별자치시|특별자치도|도|시)[ \t]+)?'
+    r'[가-힣]{1,14}(?:시|군|구)[ \t]+[가-힣][가-힣0-9]{0,14}(?:동|읍|면|리)'
+    r'(?:[ \t]+[가-힣][가-힣0-9]{0,14}리)?'
+    r'(?=$|[^가-힣0-9]|(?:으로|에서|입니다|이다|에|은|는)(?=$|[^가-힣0-9]))')
+LABELED_ROAD_NO_NUMBER = re.compile(
+    r'(?:배송지|거주지|도로명주소|지번주소|주소)(?:는|은|가|로는)?[ \t]*[:：=]?[ \t]+'
+    r'(?P<value>(?:[가-힣]{2,16}(?:시|도|군|구)[ \t]+){0,4}'
+    r'[가-힣][가-힣0-9·]{0,27}(?:대로|번길|로|길))(?=$|[ \t.,;!?])')
+VEHICLE=re.compile(r'(?<![0-9A-Za-z가-힣])(?:[0-9]{2,3})[ \t]*[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배허하호][ \t]*[0-9]{4}(?![0-9A-Za-z])')
+CUSTOMER_ID=re.compile(
+    r'(?<![가-힣A-Za-z0-9])(?:고객[ \t]*(?:식별[ \t]*번호|번호|ID)|customer[ \t]+(?:id|number))'
+    r'(?:는|은|가)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z0-9][A-Z0-9_-]{2,63})(?![A-Z0-9_-])',re.I)
+DOCUMENT_ID=re.compile(
+    r'(?<![가-힣A-Za-z0-9])(?:문서|공문|접수|전표|주문|송장|청구서|티켓)[ \t]*(?:번호|ID)'
+    r'(?:는|은|가)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z0-9][A-Z0-9_-]{2,63})(?![A-Z0-9_-])',re.I)
+IPV4=re.compile(r'(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![\w]|\.[0-9])')
+IPV6=re.compile(r'(?<![\w:.])(?=[0-9A-F:.]*:)[0-9A-F:.]{2,45}(?![\w]|:[0-9A-F:]|\.[0-9])',re.I)
+VERSION_HINT=re.compile(r'(?:버전|version|release|v)[ \t]*[:：=]?[ \t]*$',re.I)
+KIND={'CARD_CANDIDATE','FINANCIAL_AMOUNT','PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','GOVERNMENT_ID_CANDIDATE','UPSTREAM_PII','VEHICLE_NUMBER','CUSTOMER_IDENTIFIER','IP_ADDRESS'}
 
 def valid_date(y,m,d):
     try:date(int(y),int(m),int(d));return True
     except ValueError:return False
 
-def local_candidates(text):
+def local_candidates(text, *, mask_amounts=False):
     hits=[]
     def add(m,kind,span=0):
         a,b=m.span(span);hits.append((a,b,kind))
@@ -109,10 +139,16 @@ def local_candidates(text):
     for m in PHONE.finditer(text):add(m,'PHONE')
     for m in LANDLINE.finditer(text):add(m,'PHONE')
     for m in LOCAL_PHONE.finditer(text):add(m,'PHONE','number')
-    for m in ACCOUNT.finditer(text):add(m,'ACCOUNT_CANDIDATE')
+    documents=[m.span('value') for m in DOCUMENT_ID.finditer(text)]
+    starts=[lo for lo,_ in documents]
+    def document_value(m):
+        i=bisect_right(starts,m.start())-1
+        return i>=0 and m.start()<documents[i][1]
+    for m in ACCOUNT.finditer(text):
+        if not document_value(m):add(m,'ACCOUNT_CANDIDATE')
     for m in GROUPED_ID.finditer(text):
         digits = re.findall(r'[0-9]+', m[0])
-        if 10 <= sum(map(len,digits)) <= 16 and len(set(digits)) > 1:
+        if not document_value(m) and 10 <= sum(map(len,digits)) <= 16 and len(set(digits)) > 1:
             add(m,'ACCOUNT_CANDIDATE')
     for m in CARD_DIGITS.finditer(text):
         if len(set(m[0])) > 1 and luhn(m[0]):add(m,'CARD_CANDIDATE')
@@ -123,11 +159,25 @@ def local_candidates(text):
     # Grouped payment-card candidates are masked even when mistyped: a
     # checksum would turn a typing error into an unredacted value.
     for m in CARD_GROUPED.finditer(text):add(m,'CARD_CANDIDATE')
-    for m in AMOUNT.finditer(text):add(m,'FINANCIAL_AMOUNT','value')
+    if mask_amounts:
+        for m in AMOUNT.finditer(text):add(m,'FINANCIAL_AMOUNT','value')
+    for m in VEHICLE.finditer(text):add(m,'VEHICLE_NUMBER')
+    for m in CUSTOMER_ID.finditer(text):
+        if any(ch.isdigit() for ch in m['value']):add(m,'CUSTOMER_IDENTIFIER','value')
+    for rule, version in ((IPV4,4),(IPV6,6)):
+        for m in rule.finditer(text):
+            candidate=m[0].rstrip('.')
+            if version == 6 and not any(ch.isdigit() or ch.lower() in 'abcdef' for ch in candidate):continue
+            if version == 4 and VERSION_HINT.search(text[max(0,m.start()-20):m.start()]):continue
+            try:
+                if ipaddress.ip_address(candidate).version==version:
+                    hits.append((m.start(), m.start()+len(candidate),'IP_ADDRESS'))
+            except ValueError:
+                pass
     # A bank-account suffix followed by the particle 로 is not a road.
     # Preserve numeric road names when no financial/identity span overlaps.
-    protected=sorted((a,b) for a,b,k in hits
-                     if k in {'ACCOUNT_CANDIDATE','CARD_CANDIDATE','KOREAN_ID_CANDIDATE','PHONE'})
+    protected=sorted(documents+[(a,b) for a,b,k in hits
+                     if k in {'ACCOUNT_CANDIDATE','CARD_CANDIDATE','KOREAN_ID_CANDIDATE','PHONE'}])
     cursor=0
     roads=[]
     for m in ROAD.finditer(text):
@@ -136,6 +186,8 @@ def local_candidates(text):
         roads.append(m)
         add(m,'ADDRESS_CANDIDATE')
     for m in LOT.finditer(text):add(m,'ADDRESS_CANDIDATE')
+    for m in LOCALITY.finditer(text):add(m,'ADDRESS_CANDIDATE')
+    for m in LABELED_ROAD_NO_NUMBER.finditer(text):add(m,'ADDRESS_CANDIDATE','value')
     for m in UNIT.finditer(text):
         line_start = text.rfind('\n', 0, m.start())+1
         before = text[max(line_start,m.start()-120):m.start()]
@@ -220,13 +272,14 @@ def main():
     p.add_argument('--preview',type=Path,help='optional NEW local UTF-8 text file; never uploaded')
     p.add_argument('--local-context-spans',type=Path,help='optional vetted offline detector offsets; never self-executes a detector')
     p.add_argument('--maskingtape-rules',action='store_true',help='optional vetted MaskingTape 0.4.1, local no-model rules on Linux')
+    p.add_argument('--mask-amounts',action='store_true',help='Include financial amounts in masking')
     a=p.parse_args()
     try:
         guard=offline()
         if a.source.suffix.lower()!='.txt':raise ValueError('explicit UTF-8 text only')
         source=bounded_bytes(a.source); text=source.decode('utf-8')
         if not text.strip() or '\x00' in text:raise ValueError('invalid UTF-8 text')
-        hits=local_candidates(text)
+        hits=local_candidates(text,mask_amounts=a.mask_amounts)
         if a.maskingtape_rules: hits+=masking_tape_rules(text,guard)
         if a.local_context_spans: hits+=imported_candidates(text,json.loads(bounded_bytes(a.local_context_spans)))
         rendered,counts=redact(text,hits)

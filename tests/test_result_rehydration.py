@@ -60,8 +60,8 @@ class ResultCLI(unittest.TestCase):
 
     def mask(self, file, name):
         target = self.p / f'masked-{name}'
-        self.call('mask',file,'--output-dir',target,'--layout','columns')
-        return target/('masked'+file.suffix), target/'mapping.age'
+        report=self.call('mask',file,'--output-dir',target,'--layout','columns')
+        return target/('masked'+file.suffix), self.p/'keys'/'financial-privacy'/'mappings'/report['mapping']
 
     def txt_pair(self, index):
         return self.source(f'note-{index}',f'계좌번호: {SYNTHETIC[index]}\n')

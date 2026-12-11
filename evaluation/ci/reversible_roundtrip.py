@@ -42,7 +42,10 @@ def main():
             source.parent.mkdir();source.write_bytes(value)
             output=source.parent/'job'
             trace=run(mask_cfg,'mask',source,'--output-dir',output)
-            enc=output/'mapping.age'
+            report=json.loads(trace)
+            assert report['mapping_location']=='PRIVATE_VAULT'
+            enc=public/'mappings'/report['mapping']
+            assert {f.name for f in output.iterdir()}=={'masked'+suffix}
             masked=output/('masked'+suffix)
             incoming=masked.read_bytes()
             assert mark.encode() not in trace+incoming+enc.read_bytes()

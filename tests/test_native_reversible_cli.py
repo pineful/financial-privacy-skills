@@ -51,6 +51,9 @@ class NativeCLI(unittest.TestCase):
         self.mask_cfg=self.p/'public-only'
         target=self.mask_cfg/'financial-privacy'
         target.mkdir(parents=True,mode=0o700)
+        if WIN:
+            from windows_local_security import restrict_private
+            restrict_private(target)
         shutil.copyfile(self.cfg/'financial-privacy'/'recipient.agepub',target/'recipient.agepub')
 
     def call(self,*args,ok=True,cfg=None):
@@ -71,6 +74,11 @@ class NativeCLI(unittest.TestCase):
             self.assertEqual(result['network_guard'],'not_forced_local_tools_only')
             return result
         self.assertFalse(p.stdout)
+
+    def mapping(self,report,job,cfg=None):
+        self.assertEqual(report['mapping_location'],'PRIVATE_VAULT')
+        self.assertEqual(set(x.name for x in job.iterdir()),{report['masked']})
+        return (cfg or self.cfg)/'financial-privacy'/'mappings'/report['mapping']
 
     def make_workbook(self, name='합성 문서.xlsx', formula=False, merge=False):
         from openpyxl.comments import Comment
@@ -96,7 +104,7 @@ class NativeCLI(unittest.TestCase):
         job=self.p/'엑셀 마스킹'
         step=self.call('mask',source,'--output-dir',job,cfg=self.mask_cfg)
         self.assertEqual(step['state'],'REVIEW_REQUIRED')
-        masked=job/'masked.xlsx'; receipt=job/'mapping.age'
+        masked=job/'masked.xlsx'; receipt=self.mapping(step,job,self.mask_cfg)
         self.assertEqual(step['workbook_preview'],'VISIBLE_VALUES_ONLY')
         self.assertTrue(receipt.read_bytes().startswith(b'age-encryption.org/v1\n'))
         with ZipFile(masked) as z:
@@ -121,8 +129,8 @@ class NativeCLI(unittest.TestCase):
         other.write_bytes(masked.read_bytes()+b'change')
         self.call('restore',other,receipt,'--output',dst,'--confirm-local-restore',ok=False)
         second=self.p/'다른 작업'
-        self.call('mask',source,'--output-dir',second,cfg=self.mask_cfg)
-        self.call('restore',masked,second/'mapping.age','--output',dst,'--confirm-local-restore',ok=False)
+        second_map=self.mapping(self.call('mask',source,'--output-dir',second,cfg=self.mask_cfg),second,self.mask_cfg)
+        self.call('restore',masked,second_map,'--output',dst,'--confirm-local-restore',ok=False)
         self.assertFalse(dst.exists())
         self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore')
         self.assertEqual(source.read_bytes(),dst.read_bytes())
@@ -134,25 +142,26 @@ class NativeCLI(unittest.TestCase):
             source = self.p / f'source-{index}.txt'
             source.write_text(f'계좌번호: {private}\nSTATUS: RECEIVED\n', encoding='utf-8')
             out = self.p / f'job-{index}'
-            self.assertEqual(self.call('mask', source, '--output-dir', out,
-                                       cfg=self.mask_cfg)['state'], 'REVIEW_REQUIRED')
+            report=self.call('mask',source,'--output-dir',out,cfg=self.mask_cfg)
+            self.assertEqual(report['state'],'REVIEW_REQUIRED')
+            mapping=self.mapping(report,out,self.mask_cfg)
             data = (out/'masked.txt').read_text(encoding='utf-8')
             for marker in (private, other):
                 self.assertNotIn(marker,data)
-            return source,out
+            return source,out,mapping
         with ThreadPoolExecutor(max_workers=2) as pool:
             a,b = list(pool.map(mask_job, (0,1)))
         self.assertNotEqual((a[1]/'masked.txt').read_bytes(),(b[1]/'masked.txt').read_bytes())
         rejected = self.p/'crossed.txt'
         for one,other in [(a,b),(b,a)]:
-            self.call('restore',one[1]/'masked.txt',other[1]/'mapping.age',
+            self.call('restore',one[1]/'masked.txt',other[2],
                       '--output',rejected,'--confirm-local-restore',ok=False)
         self.assertFalse(rejected.exists())
 
         def restore_job(pair):
-            original, job = pair
+            original, job, mapping = pair
             dest = job/'restored.txt'
-            self.assertEqual(self.call('restore',job/'masked.txt', job/'mapping.age',
+            self.assertEqual(self.call('restore',job/'masked.txt', mapping,
                                        '--output',dest,'--confirm-local-restore')['state'], 'RESTORED_LOCAL')
             self.assertEqual(dest.read_bytes(),original.read_bytes())
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -171,22 +180,51 @@ class NativeCLI(unittest.TestCase):
         source=self.p/'합성 메모.txt'
         source.write_bytes('하늘이가 직접 왔다. 김 과장\r\n생년월일: 1992.07.23\r\n공일공 일이삼사 오육칠팔'.encode())
         job=self.p/'한글 메모'
-        self.call('mask',source,'--output-dir',job)
+        report=self.call('mask',source,'--output-dir',job)
         for m in VALID_MARKERS[:4]:
             self.assertNotIn(m.encode(),(job/'masked.txt').read_bytes())
         dst=self.p/'돌아온 메모.txt'
-        self.call('restore',job/'masked.txt',job/'mapping.age','--output',dst,'--confirm-local-restore')
+        self.call('restore',job/'masked.txt',self.mapping(report,job),'--output',dst,'--confirm-local-restore')
         self.assertEqual(source.read_bytes(),dst.read_bytes())
 
         src=self.p/'pairs.xlsx'
         w=Workbook(); w.active.append(['등록일지','XLSX_UNKNOWN_PAIR_QZ']); w.save(src)
         job2=self.p/'항목 값'
-        self.call('mask',src,'--output-dir',job2,'--layout','pairs')
+        report=self.call('mask',src,'--output-dir',job2,'--layout','pairs')
         with ZipFile(job2/'masked.xlsx') as z:
             self.assertNotIn(b'XLSX_UNKNOWN_PAIR_QZ',z.read('xl/worksheets/sheet1.xml'))
         dst2=self.p/'pairs-restored.xlsx'
-        self.call('restore',job2/'masked.xlsx',job2/'mapping.age','--output',dst2,'--confirm-local-restore')
+        self.call('restore',job2/'masked.xlsx',self.mapping(report,job2),'--output',dst2,'--confirm-local-restore')
         self.assertEqual(src.read_bytes(),dst2.read_bytes())
+
+    def test_default_vault_and_amount_opt_in_use_real_encryption(self):
+        source=self.p/'new-review.txt'
+        raw=('신규 고객에게 안내했다. 차량 12가3456. 고객번호 EX-0042. '
+             '접속 IP 192.0.2.4. 거주지는 가상군 예시면입니다. 이체금: 3억2천만원.').encode()
+        source.write_bytes(raw)
+        for opt in (False,True):
+            out=self.p/f'amount-{opt}'
+            report=self.call('mask-prompt',source,'--output-dir',out,
+                             *(['--mask-amounts'] if opt else []),cfg=self.mask_cfg)
+            masked=out/'masked.txt'
+            receipt=self.mapping(report,out,self.mask_cfg)
+            data=masked.read_bytes()
+            self.assertIn('신규 고객'.encode(),data)
+            self.assertEqual('3억2천만원'.encode() in data,not opt)
+            for marker in ('12가3456','EX-0042','192.0.2.4','가상군 예시면'):
+                self.assertNotIn(marker.encode(),data)
+                self.assertNotIn(marker.encode(),receipt.read_bytes())
+            self.call('check-pair',masked,receipt)
+            restored=self.p/f'checked-{opt}.txt'
+            self.call('restore',masked,receipt,'--output',restored,'--confirm-local-restore')
+            self.assertEqual(restored.read_bytes(),raw)
+
+    def test_preview_and_vault_must_not_overlap(self):
+        source=self.p/'overlap.txt'
+        source.write_text('고객번호: EX-0042',encoding='utf-8')
+        vault=self.cfg/'financial-privacy'/'mappings'
+        self.call('mask',source,'--output-dir',vault/'private-preview',ok=False)
+        self.assertFalse(vault.exists())
 
     def test_reported_residuals_encrypt_and_restore(self):
         source=self.p/'synthetic-interleaved.txt'
@@ -196,8 +234,8 @@ class NativeCLI(unittest.TestCase):
                 '0000-1111-2222-3333')
         for operation in ('mask','mask-prompt'):
             dest=self.p/operation
-            self.call(operation,source,'--output-dir',dest,cfg=self.mask_cfg)
-            preview,mapping=dest/'masked.txt',dest/'mapping.age'
+            report=self.call(operation,source,'--output-dir',dest,'--mask-amounts',cfg=self.mask_cfg)
+            preview,mapping=dest/'masked.txt',self.mapping(report,dest,self.mask_cfg)
             for value in values:
                 self.assertNotIn(value.encode(),preview.read_bytes())
                 self.assertNotIn(value.encode(),mapping.read_bytes())
@@ -214,8 +252,8 @@ class NativeCLI(unittest.TestCase):
         w.save(source)
         for layout in ('auto','columns'):
             dest=self.p/('short-headers-'+layout)
-            self.call('mask',source,'--output-dir',dest,'--layout',layout,cfg=self.mask_cfg)
-            preview,mapping=dest/'masked.xlsx',dest/'mapping.age'
+            report=self.call('mask',source,'--output-dir',dest,'--layout',layout,'--mask-amounts',cfg=self.mask_cfg)
+            preview,mapping=dest/'masked.xlsx',self.mapping(report,dest,self.mask_cfg)
             with ZipFile(preview) as z:
                 xml=b'\n'.join(z.read(n) for n in z.namelist())
             for value in (b'PRIVATE-ACCOUNT-ZQ',b'PRIVATE-TELEPHONE-ZQ',b'91723981'):

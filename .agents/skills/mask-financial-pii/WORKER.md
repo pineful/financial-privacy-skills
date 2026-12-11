@@ -13,7 +13,7 @@
 문서(.doc/.docx, .ppt/.pptx, PDF)나 이미지는 [문서·이미지 입력 규약](references/document-image-inputs.md)을 읽는다. 파일 파서와 로컬 OCR이 연동되지 않으면 텍스트만 지원한다. 원본을 대신 업로드하지 않는다.
 
 ## 모드
-1. 승인된 로컬 Windows 또는 Linux 처리기에서 **기본은 파일별 복원 가능 마스킹**이다. [가역 파일 안내](../../../docs/reversible-files.ko.md)의 `python scripts/reversible_file.py mask INPUT --output-dir NEW_DIR` 진입점을 사용한다. 가린 사본과 암호화된변환표 `mapping.age` 둘 다 생겨야 준비된 것으로 본다. 키 입력을 받지 말고 관리자가 배치한 공개키 파일만 쓰며, 복원 개인키에는 접근하지 않는다.
+1. 승인된 로컬 Windows 또는 Linux 처리기에서 **기본은 파일별 복원 가능 마스킹**이다. [가역 파일 안내](../../../docs/reversible-files.ko.md)의 `python scripts/reversible_file.py mask INPUT --output-dir NEW_DIR` 진입점을 사용한다. 가린 사본과 비공개 저장소의 암호화된 복원표(출력의 `mapping` 파일명) 둘 다 생겨야 준비된 것으로 본다. 키 입력을 받지 말고 관리자가 배치한 공개키 파일만 쓰며, 복원 개인키에는 접근하지 않는다.
 2. 범위 밖 형식이나 키 미설치는 보류한다. 비가역 삭제·가림은 사용자가 이를 선택한 경우만 기존 미리보기·최소화 경로로 수행하며, 가역 기본에서 몰래 대체하지 않는다.
 3. 가린 사본과 변환표는 로컬 승인 위치에 적재한다. 변환표도 모델·채팅·외부 서비스에는 보내지 않는다. 모델에는 별도 승인과 최종 검토를 마친 가린 사본만 전달할 수 있다.
 

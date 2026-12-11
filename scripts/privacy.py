@@ -10,8 +10,8 @@ FILE_COMMANDS = (
 )
 USAGE = """Usage: python scripts/privacy.py [--strict-linux-isolation] COMMAND [ARGS]
 
-  setup-local-keys     Create or verify the local encryption key pair
-  mask                 Create a review copy and encrypted mapping
+  setup-local-keys     Create a new local encryption key pair
+  mask                 Create a review copy; keep the encrypted mapping in the private vault
   mask-prompt          Create a local TXT prompt review copy without interpreting the task
   check-pair           Check a review copy and its encrypted mapping
   restore              Restore the original after explicit confirmation

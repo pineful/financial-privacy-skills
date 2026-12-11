@@ -85,7 +85,7 @@ def self_test(work,cfg):
             src=t/'synthetic.txt'
             src.write_bytes(raw)
             pair=t/'pair'
-            mask(src,pair,'columns',None)
+            mask(src,pair,'columns',None,legacy_private_pair=True)
             a=pair/'masked.txt'; b=pair/'mapping.age'
             if marker in a.read_bytes() or marker in b.read_bytes():
                 raise Blocked('PAIR_OR_SOURCE_REVIEW_REQUIRED')
@@ -122,7 +122,7 @@ def run(a):
     elif a.action=='mask':
         if not JOB.fullmatch(a.job) or '..' in a.job or not Path(a.source).is_absolute():
             raise Blocked('PRIVATE_STORAGE_REQUIRED')
-        result=mask(Path(a.source),work/a.job,a.layout,None)
+        result=mask(Path(a.source),work/a.job,a.layout,None,legacy_private_pair=True)
     else:
         if not FILENAME.fullmatch(a.output_name) or '..' in a.output_name:
             raise Blocked('PRIVATE_STORAGE_REQUIRED')

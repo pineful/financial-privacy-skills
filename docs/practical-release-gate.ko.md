@@ -29,7 +29,7 @@ python scripts/safe_projection.py apply-order /private/source.xlsx --local-recei
 ## 암호화 대응표를 복원에 쓸 수 있는지 먼저 확인
 
 ```sh
-python scripts/reversible_file.py check-pair /private/work/masked.xlsx /private/work/mapping.age
+python scripts/reversible_file.py check-pair /private/work/masked.xlsx /private/vault/JOB.age
 ```
 
 로컬 키로 대조표가 열리는지, 파일 해시가 일치하는지, 모든 슬롯을 확인할 수 있는지 읽기 전용으로 검사합니다. 원값·토큰·키를 출력하거나 복원본을 쓰지 않습니다. `PAIR_ELIGIBLE`은 일반 TXT·단순 XLSX의 **대조표 준비 상태**입니다. 새 결과의 정확성은 별도 `plan-result`로 확인합니다. 형식이 달라 새 결과를 다룰 수 없는 경우는 `UNSUPPORTED_FORMAT`, 원본 복원은 확인했지만 가공 결과에 적용할 조건은 부족할 경우는 `BLOCKED_FOR_EDITED_RESULT`로 구분합니다. 다른 키·파일·변조를 발견하면 검사를 실패 처리합니다. `local_pair_fingerprint`는 가린 파일과 암호화 대응표의 바이트를 묶어 계산한 로컬 지문입니다. 토큰에 이름·계좌번호 같은 비밀값의 해시를 넣지 않으며, 이 지문은 토큰이나 복원 권한을 대신하지 않습니다.

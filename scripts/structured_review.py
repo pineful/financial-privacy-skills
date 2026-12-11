@@ -22,11 +22,11 @@ LABELS = {
     'PHONE': ('연락처','전화','전화번호','휴대전화','휴대전화번호','휴대폰','휴대폰번호','mobile','phone','phone number','電話番号','手机号'),
     'BIRTH_DATE': ('생년월일','생일','출생일','dob','date of birth','birth date','生年月日','出生日期'),
     'ACCOUNT': ('계좌','계좌번호','은행계좌','입금계좌','출금계좌','수취계좌','account number','bank account','iban','口座番号','银行账号'),
-    'IDENTIFIER': ('주민등록번호','주민번호','여권번호','고객번호','고객id','고객식별번호','customer id','passport number','国民識別番号'),
+    'IDENTIFIER': ('주민등록번호','주민번호','여권번호','고객번호','고객id','고객식별번호','차량번호','자동차등록번호','등록차량번호','ip','ip주소','접속ip','ip address','customer id','passport number','国民識別番号'),
     'CARD': ('카드번호','신용카드번호','card number','credit card number','カード番号'),
     'ADDRESS': ('주소','자택주소','이메일','메일주소','email','email address','address','住所','电子邮件'),
     'SECRET': ('비밀번호','패스워드','비밀키','인증번호','api key','password','access token','otp','パスワード'),
-    'FINANCIAL': ('금액','거래금액','이체금액','입금금액','출금금액','송금액','결제금액','납부금액','잔액','보유자산','소득','대출금액','계좌잔액','balance','account balance','income','loan amount','残高'),
+    'FINANCIAL': ('금액','이체금','거래금액','이체금액','입금금액','출금금액','송금액','결제금액','납부금액','잔액','보유자산','소득','대출금액','계좌잔액','balance','account balance','amount','income','loan amount','残高'),
     'FREE_TEXT': ('상담메모','비고','메모','특이사항','방문사유','notes','comments','memo','備考','备注'),
 }
 ALIASES = {normalize(alias): category for category, names in LABELS.items() for alias in names}

@@ -42,6 +42,7 @@ python scripts/privacy.py restore MASKED MAPPING --output OUTPUT --confirm-local
 
 - [Windows 설치와 합성 검증](docs/windows-native.ko.md): WSL2 없이 Windows x64의 네이티브 Python 3.12와 로컬 NTFS에서 실행합니다. [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0)을 설치하고, Excel 사용 시 저장소의 Python 의존성을 준비합니다. Linux에서도 같은 파일 명령을 사용합니다. 기본 동작에는 네트워크 강제 차단이나 클라우드 LLM 호출이 없습니다.
 - [키와 지원 파일 형식](docs/reversible-files.ko.md): 복원 PC에서 키 쌍을 한 번 만들고, 가리기는 공개키로 복원표를 암호화합니다. 개인키가 있는 로컬 환경에서만 복원합니다. 핵심 지원 형식은 UTF-8 TXT·기본 Markdown·CSV/TSV·JSON/JSONL과 단순 XLSX입니다.
+- 가림본과 암호화된 복원표는 기본 위치부터 분리합니다. 금액은 기본적으로 유지하고 `--mask-amounts`로 추가 가림을 선택합니다.
 - 엑셀 사본은 보이는 값만 새 통합문서에 옮깁니다. 숨은 데이터·원본 속성·메모·링크는 복사하지 않습니다. 보이는 수식이나 병합 셀이 있으면 보류합니다. XLSX 복원표에는 **원본 전체의 암호화된 사본**도 들어가므로 원본급으로 보호해야 합니다. 기본 `restore`는 가린 사본과 일치하는 복원표로 원본을 복원합니다. 가공한 TXT·XLSX의 남은 토큰을 되돌리는 `restore-result`는 별도 경로입니다.
 - 운영체제와 실행 환경이 무결한 사용자 PC가 전제입니다. 원본·복원표·키는 자동 동기화 폴더나 AI 작업 폴더에 두지 마세요. 외부 처리 후보가 꼭 필요하면 별도 생성한 최소 JSON만 검토합니다. 문서 제공 언어와 탐지 지원 범위는 다릅니다. 일반 자유문 탐지는 주로 한국어 규칙이 적용됩니다.
 

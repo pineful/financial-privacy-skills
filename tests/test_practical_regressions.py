@@ -33,7 +33,7 @@ class ResidualTest(unittest.TestCase):
             ('000-0000-200001로 12,340,000원을 이체했다.', '000-0000-200001', '12,340,000'),
         ]:
             with self.subTest(source=source):
-                spans = local_candidates(source)
+                spans = local_candidates(source, mask_amounts=True)
                 self.assertEqual({source[a:b] for a,b,k in spans if k == 'ACCOUNT_CANDIDATE'}, {account})
                 self.assertEqual({source[a:b].strip() for a,b,k in spans if k == 'FINANCIAL_AMOUNT'}, {amount})
                 self.assertNotIn('ADDRESS_CANDIDATE', {k for _,_,k in spans})
