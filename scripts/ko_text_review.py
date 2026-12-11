@@ -22,6 +22,7 @@ NOT_PERSON={'공지가','신한은행','우리은행','한국은행','자료','�
             '파일','시스템','업체','당사','우리','신한','은행','그분','손님','모두','다리','신규','연체','기존','우수','일반','휴면','잠재','법인','개인','중요','주요',
             '해외','국내','방문','가망','불만','해지','미납','정상','장기','등록','미등록','신청','가입','첫','전체','신용',
             '관련','보유','실명','명의','거래처','민원','관심','내부','외부','VIP','리스크','결제','거래','상환','승인','자동','변경','재등록','재방문','재가입','해당자','계약','보험','신규가입'}
+CUSTOMER_DESCRIPTORS={'한도','구매','주택','편의','소액','모바일','박람회'}
 PERSON_ACTION=r'(?:왔(?:다|습니다|어요)|방문했(?:다|습니다|어요)|전화했(?:다|습니다|어요)|참석했(?:다|습니다|어요)|신청했(?:다|습니다|어요)|서명했(?:다|습니다|어요)|내방했(?:다|습니다|어요))'
 CONTEXT_NAME=re.compile(r'(?<![가-힣])(?P<name>[가-힣]{2,4}?)(?:이가|이는|이도|가|는|도)\s+(?:(?:직접|오늘|어제|먼저)\s+){0,2}'+PERSON_ACTION+r'(?![가-힣])')
 TITLE=re.compile(r'(?<![가-힣])(?:'+SURNAMES+r')[ \t]+(?:'+HONORIFICS+r')(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|에게|을|를)(?:\b|[^가-힣]))')
@@ -57,10 +58,11 @@ PERSON_SUBJECT=re.compile(
     r'(?:'+PERSON_ACTION+r'|(?:입금|송금|결제|연락|예약|수령|제출|요청)했(?:다|습니다|어요))(?![가-힣])')
 DOB=re.compile(r'(?<!\d)(?P<y>(?:19|20)\d{2})(?:년\s*|\s*[./-]\s*)(?P<m>\d{1,2})(?:월\s*|\s*[./-]\s*)(?P<d>\d{1,2})(?:일)?(?!\d)')
 # Korean resident/foreigner number candidates: calendar shape, not identity validation.
-KOREAN_ID=re.compile(r'(?<![0-9])(?P<dob>[0-9]{6})(?:[ \t]*[-‐‑–][ \t]*|[ \t]+)?(?P<code>[0-9])[0-9]{6}(?![0-9])')
+ID_SEPARATOR=r'[-‐‑‒–−.]'
+KOREAN_ID=re.compile(r'(?<![0-9])(?P<dob>[0-9]{6})(?:[ \t]*'+ID_SEPARATOR+r'[ \t]*|[ \t]+)?(?P<code>[0-9])[0-9]{6}(?![0-9])')
 KOREAN_ID_LABELED=re.compile(
     r'(?:주민\s*등록\s*번호|외국인\s*등록\s*번호|주민번호|외국인번호)[ \t]*[:：=]?[ \t]*'
-    r'(?P<value>[0-9]{6}(?:[ \t]*[-‐‑–][ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
+    r'(?P<value>[0-9]{6}(?:[ \t]*'+ID_SEPARATOR+r'[ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
 LABELED_PERSON=re.compile(
     r'(?:고객명|성명|담당자명|수신인|예금주|계약자명)[ \t]*[:：=][ \t]*'
     r'(?P<name>[가-힣]{2,6})(?![가-힣])')
@@ -72,7 +74,32 @@ MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
 GROUPED_ID = re.compile(r'(?<![0-9])[0-9]{2,6}(?:[ \t]*'+DASH+r'[ \t]*[0-9]{2,8}){2,4}(?![0-9]|[ \t]*'+DASH+r'[ \t]*[0-9])')
 CARD_DIGITS = re.compile(r'(?<![0-9])[0-9]{13,19}(?![0-9])')
 INTL_MOBILE = re.compile(r'(?<![0-9])\+82[ \t.\-]*(?:\(0\)[ \t.\-]*)?1[016789][ \t.\-]*[0-9]{3,4}[ \t.\-]*[0-9]{4}(?![0-9])')
-PERSON_HONOR = re.compile(r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?)[ \t]*(?:고객(?:님)?|씨|님|\([0-9]{1,3}세\))(?=$|[^가-힣]|(?:은|는|이|가|과|도|께|를|을|에게)(?=$|[^가-힣]))')
+PERSON_HONOR = re.compile(r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?)(?P<gap>[ \t]*)(?P<honor>고객(?:님)?|씨|님|\([0-9]{1,3}세\))(?=$|[^가-힣]|(?:은|는|이|가|과|도|께|를|을|에게)(?=$|[^가-힣]))')
+def uncertain_customer_name(match):
+    # Ambiguous candidates are masked, not asserted to be names. Known
+    # business descriptors are preserved only in the honorific context.
+    return (len(match['name']) == 2 and bool(match['gap'])
+            and match['honor'].startswith('고객') and match['name'] not in NOT_PERSON | CUSTOMER_DESCRIPTORS)
+
+
+def count_uncertain_customer_names(text):
+    return sum(uncertain_customer_name(m) for m in PERSON_HONOR.finditer(text))
+
+
+FULL_TITLE = re.compile(
+    r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{2,3})[ \t]+(?:'+HONORIFICS+r')'
+    r'(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|께|에게|을|를)(?=$|[^가-힣]))')
+ENGLISH_PERSON = re.compile(
+    r'(?<![\w])(?:[Cc]ustomer[ \t]+|(?:[Mm][rs]|[Mm]s|[Dd]r)\.[ \t]+|'
+    r'(?:[Ff]ull [Nn]ame|[Cc]ustomer [Nn]ame)[ \t]*[:=][ \t]*)'
+    r"(?P<name>[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?[ \t]+"
+    r"[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?)(?![\w])")
+BARE_PASSPORT = re.compile(r'(?<![A-Za-z0-9_])[A-Z][0-9]{3}[A-Z][0-9]{4}(?![A-Za-z0-9_])')
+BUSINESS_LABELED = re.compile(
+    r'(?<![가-힣])사업자(?:[ \t]*등록)?[ \t]*번호(?:는|은|가)?[ \t]*[:：=]?[ \t]*'
+    r'(?P<value>[0-9]{3}(?:[ \t]*'+DASH+r'[ \t]*)?[0-9]{2}(?:[ \t]*'+DASH+r'[ \t]*)?[0-9]{5})(?![0-9])')
+TEN_DIGITS = re.compile(r'(?<![0-9A-Za-z_])[0-9]{10}(?![0-9A-Za-z_])')
+COMPACT_ACCOUNT = re.compile(r'(?<![0-9A-Za-z_.,])[0-9]{14}(?![0-9A-Za-z_]|[.,][0-9])')
 PASSPORT = re.compile(r'여권(?:[ \t]*번호)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z][0-9]{8}|[A-Z][0-9]{3}[A-Z][0-9]{4})(?![A-Z0-9])',re.I|re.ASCII)
 LOT = re.compile(r'(?<![가-힣0-9])[가-힣][가-힣0-9]{0,14}(?:동|리|가)[ \t]+(?:산[ \t]*)?[0-9]{1,5}(?:'+DASH+r'[0-9]{1,5})?[ \t]*번지(?![0-9])')
 
@@ -94,21 +121,25 @@ LOCALITY = re.compile(
     r'[가-힣]{1,14}(?:시|군|구)[ \t]+[가-힣][가-힣0-9]{0,14}(?:동|읍|면|리)'
     r'(?:[ \t]+[가-힣][가-힣0-9]{0,14}리)?'
     r'(?=$|[^가-힣0-9]|(?:으로|에서|입니다|이다|에|은|는)(?=$|[^가-힣0-9]))')
+BRANCH_AFTER = re.compile(r'[ \t]+(?:지점|영업점|출장소)(?=$|[^가-힣]|(?:에서|으로|에는|은|는|에|을|를|의|과|와)(?=$|[^가-힣]))')
+PERSONAL_ADDRESS_BEFORE = re.compile(r'(?:주소|거주지|배송지|자택|소재지)(?:는|은|가)?[ \t]*[:：=]?[ \t]*$')
 LABELED_ROAD_NO_NUMBER = re.compile(
     r'(?:배송지|거주지|도로명주소|지번주소|주소)(?:는|은|가|로는)?[ \t]*[:：=]?[ \t]+'
     r'(?P<value>(?:[가-힣]{2,16}(?:시|도|군|구)[ \t]+){0,4}'
     r'[가-힣][가-힣0-9·]{0,27}(?:대로|번길|로|길))(?=$|[ \t.,;!?])')
-VEHICLE=re.compile(r'(?<![0-9A-Za-z가-힣])(?:[0-9]{2,3})[ \t]*[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배허하호][ \t]*[0-9]{4}(?![0-9A-Za-z])')
+UNIT_PAIR = re.compile(r'(?<![0-9가-힣])(?:[가-힣][가-힣0-9·]{1,29}[ \t]+)?(?P<unit>[0-9]{1,5}[ \t]*동[ \t,/-]+[0-9]{1,5}[ \t]*호)(?![가-힣0-9])')
+VEHICLE_REGION = r'서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주'
+VEHICLE=re.compile(r'(?<![0-9A-Za-z가-힣])(?:(?:'+VEHICLE_REGION+r')[ \t]*[0-9]{2}|[0-9]{2,3})[ \t]*[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배허하호][ \t]*[0-9]{4}(?![0-9A-Za-z])')
 CUSTOMER_ID=re.compile(
     r'(?<![가-힣A-Za-z0-9])(?:고객[ \t]*(?:식별[ \t]*번호|번호|ID)|customer[ \t]+(?:id|number))'
     r'(?:는|은|가)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z0-9][A-Z0-9_-]{2,63})(?![A-Z0-9_-])',re.I)
 DOCUMENT_ID=re.compile(
-    r'(?<![가-힣A-Za-z0-9])(?:문서|공문|접수|전표|주문|송장|청구서|티켓)[ \t]*(?:번호|ID)'
+    r'(?<![가-힣A-Za-z0-9])(?:문서|공문|문의|접수|전표|주문|송장|청구서|티켓)[ \t]*(?:번호|ID)'
     r'(?:는|은|가)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z0-9][A-Z0-9_-]{2,63})(?![A-Z0-9_-])',re.I)
 IPV4=re.compile(r'(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![\w]|\.[0-9])')
 IPV6=re.compile(r'(?<![\w:.])(?=[0-9A-F:.]*:)[0-9A-F:.]{2,45}(?![\w]|:[0-9A-F:]|\.[0-9])',re.I)
 VERSION_HINT=re.compile(r'(?:버전|version|release|v)[ \t]*[:：=]?[ \t]*$',re.I)
-KIND={'CARD_CANDIDATE','FINANCIAL_AMOUNT','PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','GOVERNMENT_ID_CANDIDATE','UPSTREAM_PII','VEHICLE_NUMBER','CUSTOMER_IDENTIFIER','IP_ADDRESS'}
+KIND={'AMBIGUOUS_PERSON_CANDIDATE','BUSINESS_ID_CANDIDATE','CARD_CANDIDATE','FINANCIAL_AMOUNT','PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','GOVERNMENT_ID_CANDIDATE','UPSTREAM_PII','VEHICLE_NUMBER','CUSTOMER_IDENTIFIER','IP_ADDRESS'}
 
 def valid_date(y,m,d):
     try:date(int(y),int(m),int(d));return True
@@ -119,6 +150,9 @@ def local_candidates(text, *, mask_amounts=False):
     def add(m,kind,span=0):
         a,b=m.span(span);hits.append((a,b,kind))
     for m in TITLE.finditer(text):add(m,'PERSON_TITLE')
+    for m in FULL_TITLE.finditer(text):
+        if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
+    for m in ENGLISH_PERSON.finditer(text):add(m,'PERSON_CONTEXT','name')
     for m in LABELED_PERSON.finditer(text):
         if m['name'] not in NOT_PERSON | NON_NAME_FIELD_VALUE:add(m,'PERSON_CONTEXT','name')
     for m in KOREAN_ID_LABELED.finditer(text):add(m,'KOREAN_ID_CANDIDATE','value')
@@ -133,7 +167,8 @@ def local_candidates(text, *, mask_amounts=False):
     for m in PERSON_SUBJECT.finditer(text):
         if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
     for m in PERSON_HONOR.finditer(text):
-        if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
+        if m['name'] not in NOT_PERSON and not (m['honor'].startswith('고객') and m['name'] in CUSTOMER_DESCRIPTORS):
+            add(m,'AMBIGUOUS_PERSON_CANDIDATE' if uncertain_customer_name(m) else 'PERSON_CONTEXT','name')
     for m in INTL_MOBILE.finditer(text):add(m,'PHONE')
     for m in PASSPORT.finditer(text):add(m,'GOVERNMENT_ID_CANDIDATE','value')
     for m in PHONE.finditer(text):add(m,'PHONE')
@@ -144,6 +179,19 @@ def local_candidates(text, *, mask_amounts=False):
     def document_value(m):
         i=bisect_right(starts,m.start())-1
         return i>=0 and m.start()<documents[i][1]
+    for m in BARE_PASSPORT.finditer(text):
+        if not document_value(m):add(m,'GOVERNMENT_ID_CANDIDATE')
+    for m in BUSINESS_LABELED.finditer(text):add(m,'BUSINESS_ID_CANDIDATE','value')
+    for m in TEN_DIGITS.finditer(text):
+        # Korean business registration checksum is a candidate signal, not verification.
+        d=list(map(int,m[0]))
+        if not document_value(m) and len(set(d))>1 and (
+            sum(a*b for a,b in zip(d[:9],(1,3,7,1,3,7,1,3,5))) + d[8]*5//10 + d[9]
+        ) % 10 == 0 and not re.match(r'[ 	]*(?:원|KRW)',text[m.end():],re.I):
+            add(m,'BUSINESS_ID_CANDIDATE')
+    for m in COMPACT_ACCOUNT.finditer(text):
+        if not document_value(m) and not re.match(r'[ 	]*(?:원|KRW)',text[m.end():],re.I):
+            add(m,'ACCOUNT_CANDIDATE')
     for m in ACCOUNT.finditer(text):
         if not document_value(m):add(m,'ACCOUNT_CANDIDATE')
     for m in GROUPED_ID.finditer(text):
@@ -186,8 +234,14 @@ def local_candidates(text, *, mask_amounts=False):
         roads.append(m)
         add(m,'ADDRESS_CANDIDATE')
     for m in LOT.finditer(text):add(m,'ADDRESS_CANDIDATE')
-    for m in LOCALITY.finditer(text):add(m,'ADDRESS_CANDIDATE')
+    for m in LOCALITY.finditer(text):
+        # Only locality candidates directly modifying a branch; neither
+        # street/lot patterns nor explicitly labelled addresses are exempted.
+        before = text[max(0,m.start()-36):m.start()]
+        if not (BRANCH_AFTER.match(text,m.end()) and not PERSONAL_ADDRESS_BEFORE.search(before)):
+            add(m,'ADDRESS_CANDIDATE')
     for m in LABELED_ROAD_NO_NUMBER.finditer(text):add(m,'ADDRESS_CANDIDATE','value')
+    for m in UNIT_PAIR.finditer(text):add(m,'ADDRESS_CANDIDATE')
     for m in UNIT.finditer(text):
         line_start = text.rfind('\n', 0, m.start())+1
         before = text[max(line_start,m.start()-120):m.start()]

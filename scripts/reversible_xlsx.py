@@ -65,11 +65,14 @@ def _label(value):
     return isinstance(value, str) and field(value) != "UNKNOWN"
 
 
-def _sensitive(grid, layout, keep_amount=None):
+def _sensitive(grid, layout, keep_amount=None, selective_notes=False):
     """Return compact-grid coordinates whose complete values should be masked."""
     selected = set()
     financial = lambda v: isinstance(v,str) and field(v) == 'FINANCIAL'
-    keep = lambda key, value: keep_amount is not None and financial(key) and keep_amount(value)
+    def keep(key, value):
+        if selective_notes and isinstance(key,str) and key.strip() and field(key)=='FREE_TEXT':
+            return True  # Keep only for the independent cell-level scan.
+        return keep_amount is not None and financial(key) and keep_amount(value)
 
     if layout == "pairs":
         return {
@@ -136,7 +139,7 @@ def _set_output(sheet, row, col, val):
         cell.data_type = "s"
 
 
-def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_values=None, keep_amount=None):
+def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_values=None, keep_amount=None, selective_notes=False):
     """Return new review workbook bytes. No formula, link, comment or styles are copied.
 
     Visible formula or merged cells, malformed packages and oversize input are
@@ -190,7 +193,7 @@ def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_va
                 grid.append(row)
             if layout == "pairs" and (len(cols) != 2 or any(row[0] is None and row[1] is not None for row in grid)):
                 raise ValueError("ambiguous key-value layout")
-            selected = _sensitive(grid, layout, keep_amount)
+            selected = _sensitive(grid, layout, keep_amount, selective_notes)
             prepared.append((grid,selected))
         if collect_values:
             # A repeated value outside its recognized field must still be masked.
