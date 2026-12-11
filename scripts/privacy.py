@@ -5,12 +5,13 @@ import subprocess
 import sys
 
 FILE_COMMANDS = (
-    "setup-local-keys", "mask", "mask-prompt", "check-pair", "restore",
+    "setup-local-keys", "setup-local-audit", "mask", "mask-prompt", "check-pair", "restore",
     "plan-result", "restore-result",
 )
 USAGE = """Usage: python scripts/privacy.py [--strict-linux-isolation] COMMAND [ARGS]
 
   setup-local-keys     Create a new local encryption key pair
+  setup-local-audit    Create a separate owner-only directory for restore records
   mask                 Create a review copy; keep the encrypted mapping in the private vault
   mask-prompt          Create a local TXT prompt review copy without interpreting the task
   check-pair           Check a review copy and its encrypted mapping

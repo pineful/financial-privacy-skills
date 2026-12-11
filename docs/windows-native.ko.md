@@ -2,6 +2,8 @@
 
 검증 대상은 Windows x64의 네이티브 CPython 3.12, 직접 연결된 로컬 NTFS, 공식 [age 1.4.0 Windows 배포본](https://github.com/FiloSottile/age/releases/tag/v1.4.0)입니다. WSL2 또는 Excel 앱 없이 파일을 처리하도록 구현했습니다. **Windows에서 합성 시험이 통과하기 전에는 해당 PC에서 검증됐다고 가정하지 마세요.** 개인 PC에서 실사용하기 전 반드시 아래 합성 시험을 통과시킵니다. 복원은 가린 사본 원본과 해당 암호화 복원표의 정확한 쌍에만 적용됩니다.
 
+[권장 복원 설정: PowerShell에서 암호화 개인키와 로컬 복원 기록 준비](protected-local-restore.ko.md#windows-powershell)
+
 ## 1. 준비
 
 - 사용자 PC와 운영체제가 무결하다는 전제입니다. 감염 여부를 진단하거나 메모리 유출을 막는 도구가 아닙니다. 네트워크 전체를 차단하지 않습니다.

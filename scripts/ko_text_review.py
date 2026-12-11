@@ -15,6 +15,13 @@ MAX_BYTES=500_000
 PHONE_PREFIX=r'(?:010|011|016|017|018|019)'
 K_DIGITS='공영일이삼사오육칠팔구'
 KD={**dict(zip('공일이삼사오육칠팔구','0123456789')),'영':'0'}
+# Match a complete attached grammatical suffix, not the start of a lexical
+# compound (e.g. 호로그램). The lookahead keeps particles out of the mask.
+TOKEN_END=r'(?=\Z|[^\w])'
+TOKEN_END_RE=re.compile(TOKEN_END)
+PARTICLE_BASE=r'(?:으로부터|에게서|한테서|으로서|으로써|로부터|에게|한테|께서|에서|으로|로서|로써|보다|처럼|하고|이랑|랑|에게로|한테로|께|에|로|와|과|의)'
+PARTICLE_FOCUS=r'(?:부터|까지|조차|마저|이야|밖에|은|는|이|가|을|를|도|만|요)'
+ATTACHED_END=rf'(?={TOKEN_END}|(?:{PARTICLE_BASE}{PARTICLE_FOCUS}{{0,2}}|{PARTICLE_FOCUS}{{1,2}}|입니다|이었다|이다){TOKEN_END})'
 HONORIFICS='과장|차장|부장|팀장|실장|지점장|대리|사원|본부장|대표|이사|회장|상무|전무'
 SURNAMES='남궁|황보|제갈|선우|독고|서문|사공|[김이박최정강조윤장임한오서신권황안송유홍전고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용봉]'
 NOT_PERSON={'공지가','신한은행','우리은행','한국은행','자료','은행','서류','고객','해당','상담','상담고객','직원','팀원','사업자','담당자','관리자',
@@ -63,6 +70,11 @@ KOREAN_ID=re.compile(r'(?<![0-9])(?P<dob>[0-9]{6})(?:[ \t]*'+ID_SEPARATOR+r'[ \t
 KOREAN_ID_LABELED=re.compile(
     r'(?:주민\s*등록\s*번호|외국인\s*등록\s*번호|주민번호|외국인번호)[ \t]*[:：=]?[ \t]*'
     r'(?P<value>[0-9]{6}(?:[ \t]*'+ID_SEPARATOR+r'[ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
+KOREAN_ID_COMPONENT=re.compile(
+    r'(?<![\w])(?:주민[ \t]*등록[ \t]*번호|외국인[ \t]*등록[ \t]*번호|주민번호|외국인번호)'
+    r'[ \t]*(?:앞[ \t]*자리[ \t]*[:：=][ \t]*(?P<front>[0-9]{6})'
+    r'|(?:뒤|뒷)[ \t]*자리[ \t]*[:：=][ \t]*(?P<back>[0-9*xX●•]{7}))'+ATTACHED_END)
+
 LABELED_PERSON=re.compile(
     r'(?:고객명|성명|담당자명|수신인|예금주|계약자명)[ \t]*[:：=][ \t]*'
     r'(?P<name>[가-힣]{2,6})(?![가-힣])')
@@ -74,12 +86,15 @@ MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
 GROUPED_ID = re.compile(r'(?<![0-9])[0-9]{2,6}(?:[ \t]*'+DASH+r'[ \t]*[0-9]{2,8}){2,4}(?![0-9]|[ \t]*'+DASH+r'[ \t]*[0-9])')
 CARD_DIGITS = re.compile(r'(?<![0-9])[0-9]{13,19}(?![0-9])')
 INTL_MOBILE = re.compile(r'(?<![0-9])\+82[ \t.\-]*(?:\(0\)[ \t.\-]*)?1[016789][ \t.\-]*[0-9]{3,4}[ \t.\-]*[0-9]{4}(?![0-9])')
-PERSON_HONOR = re.compile(r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?)(?P<gap>[ \t]*)(?P<honor>고객(?:님)?|씨|님|\([0-9]{1,3}세\))(?=$|[^가-힣]|(?:은|는|이|가|과|도|께|를|을|에게)(?=$|[^가-힣]))')
+# Full Korean names retain the surname-based rule. A short (two-syllable)
+# name without a known surname needs a separated customer honorific and is
+# flagged as ambiguous for local review.
+PERSON_HONOR = re.compile(
+    r'(?<![\w])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?|[가-힣]{2}(?=[ \t]+고객))'
+    r'(?P<gap>[ \t]*)(?P<honor>고객(?:님)?|씨|님|\([0-9]{1,3}세\))'+ATTACHED_END)
 def uncertain_customer_name(match):
-    # Ambiguous candidates are masked, not asserted to be names. Known
-    # business descriptors are preserved only in the honorific context.
-    return (len(match['name']) == 2 and bool(match['gap'])
-            and match['honor'].startswith('고객') and match['name'] not in NOT_PERSON | CUSTOMER_DESCRIPTORS)
+    return (len(match['name']) == 2 and match['honor'].startswith('고객')
+            and match['name'] not in NOT_PERSON | CUSTOMER_DESCRIPTORS)
 
 
 def count_uncertain_customer_names(text):
@@ -88,17 +103,20 @@ def count_uncertain_customer_names(text):
 
 FULL_TITLE = re.compile(
     r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{2,3})[ \t]+(?:'+HONORIFICS+r')'
-    r'(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|께|에게|을|를)(?=$|[^가-힣]))')
+    r'(?:님)?'+ATTACHED_END)
+NAME_WORD=r"[A-Z](?:[a-z]{1,29}(?:[-'’][A-Z]?[a-z]{1,29})?|['’][A-Z]?[a-z]{1,29})"
+ENGLISH_NAME=rf'(?P<name>{NAME_WORD}[ \t]+{NAME_WORD})'
+ENGLISH_HONOR=r'(?:고객(?:님)?|님|씨)'
 ENGLISH_PERSON = re.compile(
     r'(?<![\w])(?:[Cc]ustomer[ \t]+|고객[ \t]+|(?:[Mm][rs]|[Mm]s|[Dd]r)\.[ \t]+|'
     r'(?:[Ff]ull [Nn]ame|[Cc]ustomer [Nn]ame)[ \t]*[:=][ \t]*)'
-    r"(?P<name>[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?[ \t]+"
-    r"[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?)(?=$|[^\w]|(?:와|과|이|가|은|는|을|를|에게|님)(?=$|[^\w]))")
+    + ENGLISH_NAME + rf'(?:[ \t]*{ENGLISH_HONOR})?' + ATTACHED_END)
+ENGLISH_PERSON_HONOR = re.compile(
+    r'(?<![\w])'+ENGLISH_NAME+rf'[ \t]*{ENGLISH_HONOR}'+ATTACHED_END)
 ENGLISH_PERSON_ACTION = re.compile(
-    r"(?<![\w])(?P<name>[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?[ \t]+"
-    r"[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?)[ \t]+"
-    r"(?:called|visited|signed|replied|phoned|requested a callback)\b")
+    r'(?<![\w])'+ENGLISH_NAME+r'[ \t]+(?:called|visited|signed|replied|phoned|requested a callback)\b')
 ENGLISH_GENERIC = {'Service Center','Support Team','Success Team','Help Desk','Support Center','Sales Team'}
+
 BARE_PASSPORT = re.compile(r'(?<![A-Za-z0-9_])[A-Z](?:[0-9]{3}[A-Z][0-9]{4}|[0-9]{8})(?![A-Za-z0-9_])')
 BUSINESS_LABELED = re.compile(
     r'(?<![가-힣])사업자(?:[ \t]*등록)?[ \t]*번호(?:는|은|가)?[ \t]*[:：=]?[ \t]*'
@@ -113,7 +131,9 @@ def compact_log_time(text, match):
             valid_date(v[:4],v[4:6],v[6:8]) and
             int(v[8:10]) < 24 and int(v[10:12]) < 60 and int(v[12:]) < 60)
 
-PASSPORT = re.compile(r'여권(?:[ \t]*번호)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z][0-9]{8}|[A-Z][0-9]{3}[A-Z][0-9]{4})(?![A-Z0-9])',re.I|re.ASCII)
+PASSPORT = re.compile(
+    r'(?<![\w])(?:여권(?:[ \t]*번호)?|passport[ \t]+(?:number|no\.))[ \t]*[:：=]?[ \t]*'
+    r'(?P<value>(?ai:[A-Z][0-9]{8}|[A-Z][0-9]{3}[A-Z][0-9]{4}))'+ATTACHED_END,re.I)
 LOT = re.compile(r'(?<![가-힣0-9])[가-힣][가-힣0-9]{0,14}(?:동|리|가)[ \t]+(?:산[ \t]*)?[0-9]{1,5}(?:'+DASH+r'[0-9]{1,5})?[ \t]*번지(?![0-9])')
 
 def luhn(value):
@@ -124,8 +144,11 @@ def luhn(value):
 LANDLINE=re.compile(r'(?<!\d)(?:0(?:2|[3-6][1-5]|70|80)[ \.\-‐–]?)\d{3,4}[ \.\-‐–]?\d{4}(?!\d)')
 LOCAL_PHONE=re.compile(r'(?:전화(?:번호)?|연락처|휴대전화|팩스|TEL|FAX|PHONE)[ \t]*[:：]?[ \t]*(?P<number>\d{3,4}[-‐– ]\d{4})(?![\d-])',re.I)
 ROAD=re.compile(r'(?<![가-힣0-9])(?:[가-힣0-9·]{1,28}(?:대로|번길|로|길))[ \t]+\d{1,5}(?:[ \t]*[-‐–][ \t]*\d{1,5})?(?:[ \t]*(?:번지|번길))?(?!\d|,[0-9])')
-UNIT=re.compile(r'(?<![0-9])(?:[0-9]{1,5}[ \t]*동[ \t,/-]*)?[0-9]{1,5}[ \t]*호(?![가-힣0-9])')
-ADDRESS_HINT=re.compile(r'(?:주소|소재지|거주지|배송지|사업장|ADDRESS)[ \t]*[:：]',re.I)
+UNIT_START=r'(?<![\w])'
+UNIT_NUMBER=r'[0-9]{1,5}[ \t]*호'
+UNIT=re.compile(UNIT_START+UNIT_NUMBER+ATTACHED_END)
+UNIT_DASH=re.compile(UNIT_START+r'[0-9]{1,5}'+GAP+DASH+GAP+UNIT_NUMBER+ATTACHED_END)
+ADDRESS_HINT=re.compile(r'(?<![\w])(?:주소|소재지|거주지|배송지|사업장|동[ \t·-]*호수|ADDRESS)[ \t]*[:：=]',re.I)
 # Unlabeled locality-only strings require a district plus a neighborhood; a
 # lone “샘플동” is too ambiguous. Labeled fields in text use the same rule
 # family and explicit key/value fields receive additional structural handling.
@@ -140,7 +163,8 @@ LABELED_ROAD_NO_NUMBER = re.compile(
     r'(?:배송지|거주지|도로명주소|지번주소|주소)(?:는|은|가|로는)?[ \t]*[:：=]?[ \t]+'
     r'(?P<value>(?:[가-힣]{2,16}(?:시|도|군|구)[ \t]+){0,4}'
     r'[가-힣][가-힣0-9·]{0,27}(?:대로|번길|로|길))(?=$|[ \t.,;!?])')
-UNIT_PAIR = re.compile(r'(?<![0-9가-힣])(?:[가-힣][가-힣0-9·]{1,29}[ \t]+)?(?P<unit>[0-9]{1,5}[ \t]*동[ \t,/-]*[0-9]{1,5}[ \t]*호)(?![가-힣0-9])')
+UNIT_PAIR = re.compile(UNIT_START+r'(?:[가-힣][가-힣0-9·]{1,29}[ \t]+)?'
+                       r'(?P<unit>[0-9]{1,5}[ \t]*동[ \t,/-]*'+UNIT_NUMBER+r')'+ATTACHED_END)
 VEHICLE_REGION = r'서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주'
 VEHICLE=re.compile(r'(?<![0-9A-Za-z가-힣])(?:(?:'+VEHICLE_REGION+r')[ \t]*[0-9]{2}|[0-9]{2,3})[ \t]*[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배허하호][ \t]*[0-9]{4}(?![0-9A-Za-z])')
 CUSTOMER_ID=re.compile(
@@ -165,12 +189,14 @@ def local_candidates(text, *, mask_amounts=False):
     for m in TITLE.finditer(text):add(m,'PERSON_TITLE')
     for m in FULL_TITLE.finditer(text):
         if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
-    for rule in (ENGLISH_PERSON, ENGLISH_PERSON_ACTION):
+    for rule in (ENGLISH_PERSON, ENGLISH_PERSON_HONOR, ENGLISH_PERSON_ACTION):
         for m in rule.finditer(text):
             if m['name'] not in ENGLISH_GENERIC:add(m,'PERSON_CONTEXT','name')
     for m in LABELED_PERSON.finditer(text):
         if m['name'] not in NOT_PERSON | NON_NAME_FIELD_VALUE:add(m,'PERSON_CONTEXT','name')
     for m in KOREAN_ID_LABELED.finditer(text):add(m,'KOREAN_ID_CANDIDATE','value')
+    for m in KOREAN_ID_COMPONENT.finditer(text):
+        add(m,'KOREAN_ID_CANDIDATE','front' if m['front'] is not None else 'back')
     for m in KOREAN_ID.finditer(text):
         d=m['dob']
         century=1800 if m['code'] in '09' else 2000 if m['code'] in '3478' else 1900
@@ -237,9 +263,19 @@ def local_candidates(text, *, mask_amounts=False):
                     hits.append((m.start(), m.start()+len(candidate),'IP_ADDRESS'))
             except ValueError:
                 pass
-    # A bank-account suffix followed by the particle 로 is not a road.
-    # Preserve numeric road names when no financial/identity span overlaps.
-    protected=sorted(documents+[(a,b) for a,b,k in hits
+    # A bare number-number호 could be a document/article number, so require
+    # address context for that form. Explicit 동…호 is strong on its own.
+    unit_pairs = list(UNIT_PAIR.finditer(text))
+    for m in unit_pairs:
+        # Preserve legacy masking of a preceding complex label for a plain
+        # token boundary. Do not swallow a prose word before particle forms.
+        span = 0 if TOKEN_END_RE.match(text,m.end()) else 'unit'
+        add(m,'ADDRESS_CANDIDATE',span)
+    unit_shapes = sorted([m.span('unit') for m in unit_pairs]
+                         + [m.span() for rule in (UNIT_DASH, UNIT) for m in rule.finditer(text)])
+    # A number followed by the particle 로 is not a road. Potential unit
+    # shapes suppress this overlap even if insufficiently contextual to mask.
+    protected=sorted(documents+unit_shapes+[(a,b) for a,b,k in hits
                      if k in {'ACCOUNT_CANDIDATE','CARD_CANDIDATE','KOREAN_ID_CANDIDATE','PHONE'}])
     cursor=0
     roads=[]
@@ -255,14 +291,23 @@ def local_candidates(text, *, mask_amounts=False):
         before = text[max(0,m.start()-36):m.start()]
         if not (BRANCH_AFTER.match(text,m.end()) and not PERSONAL_ADDRESS_BEFORE.search(before)):
             add(m,'ADDRESS_CANDIDATE')
-    for m in LABELED_ROAD_NO_NUMBER.finditer(text):add(m,'ADDRESS_CANDIDATE','value')
-    for m in UNIT_PAIR.finditer(text):add(m,'ADDRESS_CANDIDATE')
-    for m in UNIT.finditer(text):
-        line_start = text.rfind('\n', 0, m.start())+1
-        before = text[max(line_start,m.start()-120):m.start()]
-        if ADDRESS_HINT.search(before) or any(line_start <= r.end() <= m.start()
-                 and m.start()-r.end() <= 120 for r in roads):
-            add(m,'ADDRESS_CANDIDATE')
+    unit_starts = [a for a,_ in unit_shapes]
+    for m in LABELED_ROAD_NO_NUMBER.finditer(text):
+        i = bisect_right(unit_starts,m.end('value')-1)-1
+        if i<0 or unit_shapes[i][1] <= m.start('value'):
+            add(m,'ADDRESS_CANDIDATE','value')
+    unit_ends = {m.end('unit') for m in unit_pairs}
+    for rule in (UNIT_DASH, UNIT):
+        for m in rule.finditer(text):
+            if document_value(m) or m.end() in unit_ends:
+                continue
+            line_start = text.rfind('\n', 0, m.start())+1
+            before = text[max(line_start,m.start()-120):m.start()]
+            if ADDRESS_HINT.search(before) or any(line_start <= r.end() <= m.start()
+                     and m.start()-r.end() <= 120 for r in roads):
+                add(m,'ADDRESS_CANDIDATE')
+                if rule is UNIT_DASH:
+                    unit_ends.add(m.end())
     for m in SPOKEN.finditer(text):
         digits=''.join(KD[c] for c in m[0] if c in KD)
         if re.fullmatch(PHONE_PREFIX+r'\d{8}',digits):add(m,'PHONE')

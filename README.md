@@ -1,6 +1,6 @@
 # Financial Privacy Skills · 금융정보 가리기·복원
 
-[설치·첫 시험·작업별 예시 프롬프트](docs/quickstart.ko.md)
+[설치·첫 시험·작업별 예시 프롬프트](docs/quickstart.ko.md) · [복원 PC 표준 설정: 암호화 개인키와 로컬 복원 기록](docs/protected-local-restore.ko.md)
 
 ## 기본 실행: Python으로 처리
 

@@ -755,6 +755,34 @@ class AuditRecordError(ValueError):
         self.wrote_output = wrote_output
 
 
+def setup_audit_directory(directory):
+    """Explicitly create a new empty private audit directory; never modify an existing one."""
+    if not directory.is_absolute():
+        raise ValueError('absolute audit directory required')
+    if WINDOWS:
+        from windows_local_security import require_local, restrict_private
+        directory = require_local(directory)
+    else:
+        directory = directory.parent.resolve(strict=True)/directory.name
+    root = config().resolve()
+    if directory == root or root in directory.parents or directory in root.parents:
+        raise ValueError('separate audit directory required')
+    if WINDOWS:
+        # Set the owner-only DACL while empty, prior to publishing the final name.
+        # On Windows rename fails if the destination exists.
+        stage = Path(tempfile.mkdtemp(prefix='.audit-stage-', dir=directory.parent))
+        try:
+            restrict_private(stage)
+            stage.rename(directory)
+        finally:
+            if stage.exists():
+                stage.rmdir()
+    else:
+        directory.mkdir(mode=0o700)
+    require_private_directory(directory)
+    return {'state':'LOCAL_AUDIT_DIRECTORY_READY'}
+
+
 def audited_output(directory, output, content, action):
     """Two private local records; no filenames, identifiers, counts, or contents."""
     try:
@@ -867,6 +895,8 @@ def main():
     setup_mode=modes.add_parser('setup-local-keys')
     setup_mode.add_argument('--encrypt-identity',action='store_true',
                             help='Require a terminal and save a passphrase-encrypted age identity')
+    audit_mode=modes.add_parser('setup-local-audit')
+    audit_mode.add_argument('directory',type=Path,help='New absolute local directory outside the key directory')
     m=modes.add_parser('mask');m.add_argument('source',type=Path);m.add_argument('--output-dir',type=Path,required=True)
     m.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
     m.add_argument('--local-context-spans',type=Path)
@@ -910,6 +940,7 @@ def main():
     try:
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup(encrypt_identity=a.encrypt_identity)
+        elif a.cmd=='setup-local-audit':ans=setup_audit_directory(a.directory)
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256,
                                     vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,legacy_private_pair=a.legacy_private_pair,review_note_spans=a.review_note_spans)
         elif a.cmd=='mask-prompt':ans=mask(a.source,a.output_dir,'auto',a.local_context_spans,prompt=True,
