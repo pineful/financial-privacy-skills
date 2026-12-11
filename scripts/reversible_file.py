@@ -543,13 +543,26 @@ def default_vault(directory):
     target=vault.resolve()
     if preview==target or preview in target.parents or target in preview.parents:
         raise ValueError('separate private vault required')
-    try:
-        vault.mkdir(mode=0o700)
-    except FileExistsError:
-        pass
+    if WINDOWS:
+        # Publishing the final name before setting its protected DACL lets
+        # another first-use process see the inherited ACL and fail spuriously.
+        # Stage an empty directory on the same volume. Windows rename never
+        # replaces an existing target. Validate whichever directory won.
+        if not vault.exists():
+            stage = Path(tempfile.mkdtemp(prefix='.mappings-stage-', dir=root))
+            try:
+                restrict_private(stage)
+                try:
+                    stage.rename(vault)
+                except FileExistsError:
+                    pass
+                else:
+                    stage = None
+            finally:
+                if stage is not None:
+                    stage.rmdir()
     else:
-        if WINDOWS:
-            restrict_private(vault)
+        vault.mkdir(mode=0o700, exist_ok=True)
     return private_vault(vault,directory)
 
 
@@ -806,6 +819,9 @@ def main():
     except UnsafeResultText:
         print('BLOCKED_REVIEW_REQUIRED E08: edited result must not contain links or active markup.',file=sys.stderr)
         return 2
+    except FileExistsError:
+        print('BLOCKED_REVIEW_REQUIRED E11: the output already exists; choose a new output.',file=sys.stderr)
+        return 2
     except (FileNotFoundError,UnicodeDecodeError,ValueError) as exc:
         if isinstance(exc,FileNotFoundError):
             detail = 'E02: a required local input or key file was not found.'
@@ -821,6 +837,13 @@ def main():
                 'wrong, edited, or unsupported pair':'E07: original masking and map do not match.',
                 'paired format mismatch':'E07: the selected file and map formats do not match.',
                 'separate private vault required':'E09: use an existing separate owner-only directory.',
+                'private directory required':'E09: use an existing separate owner-only directory.',
+                'Windows local path or private ACL verification failed':'E09: check the local Windows path and owner-only permissions.',
+                'explicit local restore required':'E10: explicit local restore confirmation is required.',
+                'explicit local approval required':'E10: explicit local restore confirmation is required.',
+                'existing keys; no replacement':'E12: local keys already exist and were not replaced.',
+                'unissued, modified or repeated token':'E13: result contains an unissued, changed, or repeated token.',
+                'visible formulas require a values-only source':'E14: workbook contains visible formulas; use a local values-only copy.',
             }.get(exc.args[0] if len(exc.args)==1 and isinstance(exc.args[0],str) else None,
                   'verify local key setup, supported source, and exact file pair.')
         print('BLOCKED_REVIEW_REQUIRED '+detail,file=sys.stderr)

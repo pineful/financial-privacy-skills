@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -56,7 +57,7 @@ class NativeCLI(unittest.TestCase):
             restrict_private(target)
         shutil.copyfile(self.cfg/'financial-privacy'/'recipient.agepub',target/'recipient.agepub')
 
-    def call(self,*args,ok=True,cfg=None):
+    def call(self,*args,ok=True,cfg=None,error=None):
         env={**os.environ, ('LOCALAPPDATA' if WIN else 'XDG_CONFIG_HOME'):str(cfg or self.cfg)}
         runner = ('import runpy,sys; '
                   'sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; '
@@ -74,6 +75,8 @@ class NativeCLI(unittest.TestCase):
             self.assertEqual(result['network_guard'],'not_forced_local_tools_only')
             return result
         self.assertFalse(p.stdout)
+        if error:
+            self.assertIn((error + ":").encode(),p.stderr)
 
     def mapping(self,report,job,cfg=None):
         self.assertEqual(report['mapping_location'],'PRIVATE_VAULT')
@@ -121,7 +124,7 @@ class NativeCLI(unittest.TestCase):
         w.close()
         dst=self.p/'복원.xlsx'
         self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore',cfg=self.mask_cfg,ok=False)
-        self.call('restore',masked,receipt,'--output',dst,ok=False)
+        self.call('restore',masked,receipt,'--output',dst,ok=False,error='E10')
         wrong=self.p/'wrong'
         self.call('setup-local-keys',cfg=wrong)
         self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore',cfg=wrong,ok=False)
@@ -134,6 +137,41 @@ class NativeCLI(unittest.TestCase):
         self.assertFalse(dst.exists())
         self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore')
         self.assertEqual(source.read_bytes(),dst.read_bytes())
+        self.call('restore',masked,receipt,'--output',dst,'--confirm-local-restore',ok=False,error='E11')
+        self.assertEqual(source.read_bytes(),dst.read_bytes())
+        self.call('setup-local-keys',ok=False,error='E12')
+
+    @unittest.skipUnless(WIN, 'native NTFS DACL test')
+    def test_win_first_use_vault_is_only_visible_with_private_acl(self):
+        import windows_local_security as wls
+
+        root = self.mask_cfg/'financial-privacy'
+        vault = root/'mappings'
+        entering, resume = Event(), Event()
+        real_restrict = wls.restrict_private
+
+        def pause_first(path):
+            if not entering.is_set():
+                entering.set()
+                if not resume.wait(10):
+                    raise AssertionError('first creator did not resume')
+            return real_restrict(path)
+
+        # Deliberately stop the first creator before the DACL is written.
+        # With old code, the second process sees an inherited DACL here.
+        with patch.object(reversible_file,'config',return_value=root), \
+             patch.object(wls,'restrict_private',side_effect=pause_first), \
+             ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(reversible_file.default_vault, self.p/'first')
+            try:
+                self.assertTrue(entering.wait(10))
+                self.assertFalse(vault.exists(), 'vault was published before ACL verification')
+                self.assertEqual(reversible_file.default_vault(self.p/'second'),vault)
+                wls.check_private(vault)
+            finally:
+                resume.set()
+            self.assertEqual(first.result(timeout=10),vault)
+        self.assertFalse(list(root.glob('.mappings-stage-*')))
 
     def test_overlapping_requests_keep_distinct_outputs(self):
         def mask_job(index):
@@ -171,7 +209,7 @@ class NativeCLI(unittest.TestCase):
         for i, kw in enumerate([{'formula':True},{'merge':True}]):
             src=self.make_workbook(f'case{i}.xlsx',**kw)
             out=self.p/f'hold{i}'
-            self.call('mask',src,'--output-dir',out,ok=False)
+            self.call('mask',src,'--output-dir',out,ok=False,error='E14' if i==0 else None)
             self.assertFalse(out.exists())
         src=self.p/'unsupported.xlsm';src.write_bytes(self.make_workbook().read_bytes())
         self.call('mask',src,'--output-dir',self.p/'unsupported',ok=False)
@@ -223,8 +261,23 @@ class NativeCLI(unittest.TestCase):
         source=self.p/'overlap.txt'
         source.write_text('고객번호: EX-0042',encoding='utf-8')
         vault=self.cfg/'financial-privacy'/'mappings'
-        self.call('mask',source,'--output-dir',vault/'private-preview',ok=False)
+        self.call('mask',source,'--output-dir',vault/'private-preview',ok=False,error='E09')
         self.assertFalse(vault.exists())
+        outer=self.cfg/'financial-privacy'
+        self.call('mask',source,'--output-dir',vault,'--vault-dir',outer,ok=False,error='E09')
+        self.call('mask',source,'--output-dir',self.cfg,'--vault-dir',outer,ok=False,error='E09')
+        self.assertFalse(vault.exists())
+
+    def test_unissued_token_cli_error_does_not_expose_values(self):
+        source=self.p/'unissued-source.txt'
+        source.write_text('고객번호: EX-0042\n',encoding='utf-8')
+        job=self.p/'unissued'
+        report=self.call('mask',source,'--output-dir',job)
+        mapping=self.mapping(report,job)
+        token='ZPRIV2_'+'1'*32+'_'+'2'*32+'_END'
+        edited=self.p/'unissued-edited.txt'
+        edited.write_text(token,encoding='utf-8')
+        self.call('plan-result',edited,'--pair',job/'masked.txt',mapping,ok=False,error='E13')
 
     def test_reported_residuals_encrypt_and_restore(self):
         source=self.p/'synthetic-interleaved.txt'
