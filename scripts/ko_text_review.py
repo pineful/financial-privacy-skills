@@ -22,7 +22,7 @@ NOT_PERSON={'공지가','신한은행','우리은행','한국은행','자료','�
             '파일','시스템','업체','당사','우리','신한','은행','그분','손님','모두','다리','신규','연체','기존','우수','일반','휴면','잠재','법인','개인','중요','주요',
             '해외','국내','방문','가망','불만','해지','미납','정상','장기','등록','미등록','신청','가입','첫','전체','신용',
             '관련','보유','실명','명의','거래처','민원','관심','내부','외부','VIP','리스크','결제','거래','상환','승인','자동','변경','재등록','재방문','재가입','해당자','계약','보험','신규가입'}
-CUSTOMER_DESCRIPTORS={'한도','구매','주택','편의','소액','모바일','박람회'}
+CUSTOMER_DESCRIPTORS={'한도','구매','주택','편의','소액','모바일','박람회','주부','신혼','고령','우대','노인','기업','김장','연금'}
 PERSON_ACTION=r'(?:왔(?:다|습니다|어요)|방문했(?:다|습니다|어요)|전화했(?:다|습니다|어요)|참석했(?:다|습니다|어요)|신청했(?:다|습니다|어요)|서명했(?:다|습니다|어요)|내방했(?:다|습니다|어요))'
 CONTEXT_NAME=re.compile(r'(?<![가-힣])(?P<name>[가-힣]{2,4}?)(?:이가|이는|이도|가|는|도)\s+(?:(?:직접|오늘|어제|먼저)\s+){0,2}'+PERSON_ACTION+r'(?![가-힣])')
 TITLE=re.compile(r'(?<![가-힣])(?:'+SURNAMES+r')[ \t]+(?:'+HONORIFICS+r')(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|에게|을|를)(?:\b|[^가-힣]))')
@@ -90,16 +90,29 @@ FULL_TITLE = re.compile(
     r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{2,3})[ \t]+(?:'+HONORIFICS+r')'
     r'(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|께|에게|을|를)(?=$|[^가-힣]))')
 ENGLISH_PERSON = re.compile(
-    r'(?<![\w])(?:[Cc]ustomer[ \t]+|(?:[Mm][rs]|[Mm]s|[Dd]r)\.[ \t]+|'
+    r'(?<![\w])(?:[Cc]ustomer[ \t]+|고객[ \t]+|(?:[Mm][rs]|[Mm]s|[Dd]r)\.[ \t]+|'
     r'(?:[Ff]ull [Nn]ame|[Cc]ustomer [Nn]ame)[ \t]*[:=][ \t]*)'
     r"(?P<name>[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?[ \t]+"
-    r"[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?)(?![\w])")
-BARE_PASSPORT = re.compile(r'(?<![A-Za-z0-9_])[A-Z][0-9]{3}[A-Z][0-9]{4}(?![A-Za-z0-9_])')
+    r"[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?)(?=$|[^\w]|(?:와|과|이|가|은|는|을|를|에게|님)(?=$|[^\w]))")
+ENGLISH_PERSON_ACTION = re.compile(
+    r"(?<![\w])(?P<name>[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?[ \t]+"
+    r"[A-Z][a-z]{1,29}(?:[-'][A-Z]?[a-z]{1,29})?)[ \t]+"
+    r"(?:called|visited|signed|replied|phoned|requested a callback)\b")
+ENGLISH_GENERIC = {'Service Center','Support Team','Success Team','Help Desk','Support Center','Sales Team'}
+BARE_PASSPORT = re.compile(r'(?<![A-Za-z0-9_])[A-Z](?:[0-9]{3}[A-Z][0-9]{4}|[0-9]{8})(?![A-Za-z0-9_])')
 BUSINESS_LABELED = re.compile(
     r'(?<![가-힣])사업자(?:[ \t]*등록)?[ \t]*번호(?:는|은|가)?[ \t]*[:：=]?[ \t]*'
     r'(?P<value>[0-9]{3}(?:[ \t]*'+DASH+r'[ \t]*)?[0-9]{2}(?:[ \t]*'+DASH+r'[ \t]*)?[0-9]{5})(?![0-9])')
 TEN_DIGITS = re.compile(r'(?<![0-9A-Za-z_])[0-9]{10}(?![0-9A-Za-z_])')
-COMPACT_ACCOUNT = re.compile(r'(?<![0-9A-Za-z_.,])[0-9]{14}(?![0-9A-Za-z_]|[.,][0-9])')
+COMPACT_ACCOUNT = re.compile(r'(?<![0-9A-Za-z_.,])(?:[0-9]{12}|[0-9]{14})(?![0-9A-Za-z_]|[.,][0-9])')
+LOG_TIME_HINT = re.compile(r'(?:로그|시각|일시|타임스탬프|timestamp|log time)[ \t]*[:：=]?[ \t]*$',re.I)
+def compact_log_time(text, match):
+    v = match[0]
+    return (len(v) == 14 and
+            LOG_TIME_HINT.search(text[max(0,match.start()-24):match.start()]) and
+            valid_date(v[:4],v[4:6],v[6:8]) and
+            int(v[8:10]) < 24 and int(v[10:12]) < 60 and int(v[12:]) < 60)
+
 PASSPORT = re.compile(r'여권(?:[ \t]*번호)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z][0-9]{8}|[A-Z][0-9]{3}[A-Z][0-9]{4})(?![A-Z0-9])',re.I|re.ASCII)
 LOT = re.compile(r'(?<![가-힣0-9])[가-힣][가-힣0-9]{0,14}(?:동|리|가)[ \t]+(?:산[ \t]*)?[0-9]{1,5}(?:'+DASH+r'[0-9]{1,5})?[ \t]*번지(?![0-9])')
 
@@ -127,14 +140,14 @@ LABELED_ROAD_NO_NUMBER = re.compile(
     r'(?:배송지|거주지|도로명주소|지번주소|주소)(?:는|은|가|로는)?[ \t]*[:：=]?[ \t]+'
     r'(?P<value>(?:[가-힣]{2,16}(?:시|도|군|구)[ \t]+){0,4}'
     r'[가-힣][가-힣0-9·]{0,27}(?:대로|번길|로|길))(?=$|[ \t.,;!?])')
-UNIT_PAIR = re.compile(r'(?<![0-9가-힣])(?:[가-힣][가-힣0-9·]{1,29}[ \t]+)?(?P<unit>[0-9]{1,5}[ \t]*동[ \t,/-]+[0-9]{1,5}[ \t]*호)(?![가-힣0-9])')
+UNIT_PAIR = re.compile(r'(?<![0-9가-힣])(?:[가-힣][가-힣0-9·]{1,29}[ \t]+)?(?P<unit>[0-9]{1,5}[ \t]*동[ \t,/-]*[0-9]{1,5}[ \t]*호)(?![가-힣0-9])')
 VEHICLE_REGION = r'서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주'
 VEHICLE=re.compile(r'(?<![0-9A-Za-z가-힣])(?:(?:'+VEHICLE_REGION+r')[ \t]*[0-9]{2}|[0-9]{2,3})[ \t]*[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배허하호][ \t]*[0-9]{4}(?![0-9A-Za-z])')
 CUSTOMER_ID=re.compile(
     r'(?<![가-힣A-Za-z0-9])(?:고객[ \t]*(?:식별[ \t]*번호|번호|ID)|customer[ \t]+(?:id|number))'
     r'(?:는|은|가)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z0-9][A-Z0-9_-]{2,63})(?![A-Z0-9_-])',re.I)
 DOCUMENT_ID=re.compile(
-    r'(?<![가-힣A-Za-z0-9])(?:문서|공문|문의|접수|전표|주문|송장|청구서|티켓)[ \t]*(?:번호|ID)'
+    r'(?<![가-힣A-Za-z0-9])(?:문서|공문|문의|접수|전표|주문|송장|청구서|티켓|상품)[ \t]*(?:번호|ID|코드)'
     r'(?:는|은|가)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z0-9][A-Z0-9_-]{2,63})(?![A-Z0-9_-])',re.I)
 IPV4=re.compile(r'(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![\w]|\.[0-9])')
 IPV6=re.compile(r'(?<![\w:.])(?=[0-9A-F:.]*:)[0-9A-F:.]{2,45}(?![\w]|:[0-9A-F:]|\.[0-9])',re.I)
@@ -152,7 +165,9 @@ def local_candidates(text, *, mask_amounts=False):
     for m in TITLE.finditer(text):add(m,'PERSON_TITLE')
     for m in FULL_TITLE.finditer(text):
         if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
-    for m in ENGLISH_PERSON.finditer(text):add(m,'PERSON_CONTEXT','name')
+    for rule in (ENGLISH_PERSON, ENGLISH_PERSON_ACTION):
+        for m in rule.finditer(text):
+            if m['name'] not in ENGLISH_GENERIC:add(m,'PERSON_CONTEXT','name')
     for m in LABELED_PERSON.finditer(text):
         if m['name'] not in NOT_PERSON | NON_NAME_FIELD_VALUE:add(m,'PERSON_CONTEXT','name')
     for m in KOREAN_ID_LABELED.finditer(text):add(m,'KOREAN_ID_CANDIDATE','value')
@@ -190,7 +205,7 @@ def local_candidates(text, *, mask_amounts=False):
         ) % 10 == 0 and not re.match(r'[ 	]*(?:원|KRW)',text[m.end():],re.I):
             add(m,'BUSINESS_ID_CANDIDATE')
     for m in COMPACT_ACCOUNT.finditer(text):
-        if not document_value(m) and not re.match(r'[ 	]*(?:원|KRW)',text[m.end():],re.I):
+        if not document_value(m) and not compact_log_time(text,m) and not re.match(r'[ 	]*(?:원|KRW)',text[m.end():],re.I):
             add(m,'ACCOUNT_CANDIDATE')
     for m in ACCOUNT.finditer(text):
         if not document_value(m):add(m,'ACCOUNT_CANDIDATE')
