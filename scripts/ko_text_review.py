@@ -15,7 +15,7 @@ K_DIGITS='공영일이삼사오육칠팔구'
 KD={**dict(zip('공일이삼사오육칠팔구','0123456789')),'영':'0'}
 HONORIFICS='과장|차장|부장|팀장|실장|지점장|대리|사원|본부장|대표|이사|회장|상무|전무'
 SURNAMES='남궁|황보|제갈|선우|독고|서문|사공|[김이박최정강조윤장임한오서신권황안송유홍전고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용봉]'
-NOT_PERSON={'고객','해당','상담','상담고객','직원','팀원','사업자','담당자','관리자',
+NOT_PERSON={'공지가','신한은행','우리은행','한국은행','자료','은행','서류','고객','해당','상담','상담고객','직원','팀원','사업자','담당자','관리자',
             '참석자','신청자','팀장','과장','대리','대상자','신청인','본인','문서','자료',
             '파일','시스템','업체','당사','우리','신한','은행','그분','손님','모두','다리'}
 PERSON_ACTION=r'(?:왔(?:다|습니다|어요)|방문했(?:다|습니다|어요)|전화했(?:다|습니다|어요)|참석했(?:다|습니다|어요)|신청했(?:다|습니다|어요)|서명했(?:다|습니다|어요)|내방했(?:다|습니다|어요))'
@@ -23,7 +23,28 @@ CONTEXT_NAME=re.compile(r'(?<![가-힣])(?P<name>[가-힣]{2,4}?)(?:이가|이�
 TITLE=re.compile(r'(?<![가-힣])(?:'+SURNAMES+r')[ \t]+(?:'+HONORIFICS+r')(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|에게|을|를)(?:\b|[^가-힣]))')
 PHONE=re.compile(r'(?<![0-9])'+PHONE_PREFIX+r'[- .]?\d{4}[- .]?\d{4}(?!\d)')
 SPOKEN=re.compile(r'(?<![가-힣0-9])['+K_DIGITS+r'](?:[ \t\-]*['+K_DIGITS+r']){10}(?![ \t\-]*['+K_DIGITS+r']|[가-힣0-9])')
-ACCOUNT=re.compile(r'(?<!\d)(?:\d{3}|\d{4})\s*[-‐–]\s*\d{3}\s*[-‐–]\s*\d{6}(?!\d)')
+# Horizontal separators only: do not join numbers from separate form rows.
+DASH=r'[-‐‑‒–−]'
+GAP=r'[ \t]*'
+ACCOUNT=re.compile(r'(?<![0-9])(?:[0-9]{3,4})'+GAP+DASH+GAP+
+                   r'[0-9]{3,4}'+GAP+DASH+GAP+r'[0-9]{6}(?![0-9])')
+ACCOUNT_LABELED=re.compile(
+    r'(?<![가-힣A-Za-z0-9])(?:은행[ \t]*)?계좌(?:[ \t]*번호)?(?:는|은|가|를|에)?[ \t]*[:：=]?[ \t]*'
+    r'(?P<value>[0-9]{2,6}(?:[ \t]*[-‐‑‒–−][ \t]*[0-9]{2,8}){1,5}|[0-9]{8,18})(?![0-9])')
+CARD_GROUPED=re.compile(r'(?<![0-9])[0-9]{4}(?:[ \t]*[-‐‑‒–− ][ \t]*[0-9]{4}){3}(?![0-9])')
+CARD_LABELED=re.compile(
+    r'(?<![가-힣A-Za-z0-9])(?:신용[ \t]*|체크[ \t]*)?카드(?:[ \t]*번호)?(?:는|은|가|를)?'
+    r'[ \t]*[:：=]?[ \t]*(?P<value>[0-9]{13,19}|[0-9]{4}(?:[ \t]*[-‐‑‒–− ][ \t]*[0-9]{3,6}){2,3})(?![0-9])')
+AMOUNT_NUMBER=r'(?:[0-9]{1,3}(?:,[0-9]{3}){1,5}|[0-9]{1,18})(?:\.[0-9]{1,2})?'
+AMOUNT=re.compile(
+    r'(?<![0-9,])(?P<value>[+-]?(?:'+AMOUNT_NUMBER+r'[ \t]*(?:억|만|천)[ \t]*){1,3}(?:'+
+    AMOUNT_NUMBER+r')?|[+-]?'+AMOUNT_NUMBER+r')[ \t]*(?:원|KRW)(?![가-힣A-Za-z0-9])',re.I)
+# Named subjects with a recognized two/three-syllable surname form and a
+# person-specific action. Arbitrary unlabeled names are not reliably identified.
+PERSON_SUBJECT=re.compile(
+    r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?)(?:씨|님)?(?:이가|이는|이도|이|가|은|는|도)'
+    r'[ \t]+(?:(?:직접|오늘|어제|먼저)[ \t]+){0,2}'
+    r'(?:'+PERSON_ACTION+r'|(?:입금|송금|결제|연락|예약|수령|제출|요청)했(?:다|습니다|어요))(?![가-힣])')
 DOB=re.compile(r'(?<!\d)(?P<y>(?:19|20)\d{2})(?:년\s*|\s*[./-]\s*)(?P<m>\d{1,2})(?:월\s*|\s*[./-]\s*)(?P<d>\d{1,2})(?:일)?(?!\d)')
 # Korean resident/foreigner number candidates: calendar shape, not identity validation.
 KOREAN_ID=re.compile(r'(?<![0-9])(?P<dob>[0-9]{6})[ \t]*[-‐‑–][ \t]*(?P<code>[0-9])[0-9]{6}(?![0-9])')
@@ -40,10 +61,10 @@ MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
 # Broader review candidates for leftovers observed in practical tests.
 LANDLINE=re.compile(r'(?<!\d)(?:0(?:2|[3-6][1-5]|70|80)[ \.\-‐–]?)\d{3,4}[ \.\-‐–]?\d{4}(?!\d)')
 LOCAL_PHONE=re.compile(r'(?:전화(?:번호)?|연락처|휴대전화|팩스|TEL|FAX|PHONE)[ \t]*[:：]?[ \t]*(?P<number>\d{3,4}[-‐– ]\d{4})(?![\d-])',re.I)
-ROAD=re.compile(r'(?<![가-힣0-9])(?:[가-힣0-9·]{1,28}(?:대로|번길|로|길))[ \t]+\d{1,5}(?:[ \t]*[-‐–][ \t]*\d{1,5})?(?:[ \t]*(?:번지|번길))?(?!\d)')
+ROAD=re.compile(r'(?<![가-힣0-9])(?:[가-힣0-9·]{1,28}(?:대로|번길|로|길))[ \t]+\d{1,5}(?:[ \t]*[-‐–][ \t]*\d{1,5})?(?:[ \t]*(?:번지|번길))?(?!\d|,[0-9])')
 UNIT=re.compile(r'(?<![0-9])(?:[0-9]{1,5}[ \t]*동[ \t,/-]*)?[0-9]{1,5}[ \t]*호(?![가-힣0-9])')
 ADDRESS_HINT=re.compile(r'(?:주소|소재지|거주지|배송지|사업장|ADDRESS)[ \t]*[:：]',re.I)
-KIND={'PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','UPSTREAM_PII'}
+KIND={'CARD_CANDIDATE','FINANCIAL_AMOUNT','PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','UPSTREAM_PII'}
 
 def valid_date(y,m,d):
     try:date(int(y),int(m),int(d));return True
@@ -65,11 +86,31 @@ def local_candidates(text):
     for m in CONTEXT_NAME.finditer(text):
         n=m['name']
         if n not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
+    for m in PERSON_SUBJECT.finditer(text):
+        if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
     for m in PHONE.finditer(text):add(m,'PHONE')
     for m in LANDLINE.finditer(text):add(m,'PHONE')
     for m in LOCAL_PHONE.finditer(text):add(m,'PHONE','number')
-    roads = list(ROAD.finditer(text))
-    for m in roads:add(m,'ADDRESS_CANDIDATE')
+    for m in ACCOUNT.finditer(text):add(m,'ACCOUNT_CANDIDATE')
+    for m in ACCOUNT_LABELED.finditer(text):add(m,'ACCOUNT_CANDIDATE','value')
+    for m in CARD_LABELED.finditer(text):
+        if 13 <= sum('0' <= ch <= '9' for ch in m['value']) <= 19:
+            add(m,'CARD_CANDIDATE','value')
+    # Grouped payment-card candidates are masked even when mistyped: a
+    # checksum would turn a typing error into an unredacted value.
+    for m in CARD_GROUPED.finditer(text):add(m,'CARD_CANDIDATE')
+    for m in AMOUNT.finditer(text):add(m,'FINANCIAL_AMOUNT','value')
+    # A bank-account suffix followed by the particle 로 is not a road.
+    # Preserve numeric road names when no financial/identity span overlaps.
+    protected=sorted((a,b) for a,b,k in hits
+                     if k in {'ACCOUNT_CANDIDATE','CARD_CANDIDATE','KOREAN_ID_CANDIDATE','PHONE'})
+    cursor=0
+    roads=[]
+    for m in ROAD.finditer(text):
+        while cursor<len(protected) and protected[cursor][1]<=m.start():cursor+=1
+        if cursor<len(protected) and protected[cursor][0]<m.end():continue
+        roads.append(m)
+        add(m,'ADDRESS_CANDIDATE')
     for m in UNIT.finditer(text):
         line_start = text.rfind('\n', 0, m.start())+1
         before = text[max(line_start,m.start()-120):m.start()]
@@ -79,7 +120,6 @@ def local_candidates(text):
     for m in SPOKEN.finditer(text):
         digits=''.join(KD[c] for c in m[0] if c in KD)
         if re.fullmatch(PHONE_PREFIX+r'\d{8}',digits):add(m,'PHONE')
-    for m in ACCOUNT.finditer(text):add(m,'ACCOUNT_CANDIDATE')
     for m in MAIL.finditer(text):add(m,'EMAIL')
     for m in DOB.finditer(text):
         y,mo,d=m['y'],m['m'],m['d']
