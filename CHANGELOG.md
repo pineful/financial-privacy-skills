@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 (pending release)
+
+- Mask the full account number in account-particle/road-name collisions and improve Korean 3-4-6 accounts, grouped or labeled payment-card candidates, KRW amounts, and contextual name candidates.
+- Treat common abbreviated Korean worksheet headings as whole-value mask fields. Keep ordinary inventory cells and the original reversible mapping format.
+- Add synthetic text and workbook round trips and direct checks of the masked bytes. Unlabeled prose and unknown headings still require manual review; correct restoration does not establish complete detection.
+
 ## v1.2.0 — Python-first protection / Python 우선 개인정보 보호 / Python 優先のプライバシー保護
 
 - Add an offline Python entry point for masking, encrypted-map verification, and locally approved restoration. A UTF-8 prompt can be masked before submission without interpreting the task; new Korean candidates and an exact private alias list extend detection without automating outbound delivery.
