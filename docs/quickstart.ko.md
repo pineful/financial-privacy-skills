@@ -30,11 +30,14 @@ python -m unittest discover -s tests -p "test_final_python_samples.py" -v
 
 새 합성 UTF-8 파일 `memo.txt`에 `고객명: 가상이나 / 이메일: demo@example.invalid`를 넣어 시작합니다. 아래 출력 경로는 아직 존재하지 않는 이름을 사용하세요.
 
+AUDIT_DIR는 승인된 비동기화 로컬 폴더의 새 절대경로입니다. 같은 설정에 기존 키나 기록 폴더가 있다면 해당 생성 명령을 건너뛰고 기존 파일을 그대로 사용하세요. 복원 기록을 원하지 않으면 `setup-local-audit`와 `--restore-audit-dir`을 생략할 수 있습니다.
+
 ```text
-python scripts/privacy.py setup-local-keys
+python scripts/privacy.py setup-local-keys --encrypt-identity
+python scripts/privacy.py setup-local-audit AUDIT_DIR
 python scripts/privacy.py mask-prompt memo.txt --output-dir prompt-review
 python scripts/privacy.py check-pair prompt-review/masked.txt /private/vault/JOB.age
-python scripts/privacy.py restore prompt-review/masked.txt /private/vault/JOB.age --output recovered.txt --confirm-local-restore
+python scripts/privacy.py restore prompt-review/masked.txt /private/vault/JOB.age --output recovered.txt --confirm-local-restore --restore-audit-dir AUDIT_DIR
 ```
 
 문서 자체는 `mask`를 사용합니다. 명확한 열 제목이 있는 단순 Excel 표에서 `계좌`와 `전화`는 해당 열 값 전체를 가립니다. 금액만 적힌 셀이나 문장의 금액은 기본적으로 유지됩니다. 금액이 민감하면 처음부터 `--mask-amounts`를 지정하세요. 미등록 열과 자유문에서는 유출 위험이 남습니다. 단순 Excel 표는 `python scripts/privacy.py mask sample.xlsx --output-dir review --layout columns`로 시험할 수 있습니다. `check-pair`는 짝을 검사할 뿐 전송 허가를 내리지 않습니다. `restore`는 편집하지 않은 가림 사본으로 원본을 복구합니다. 공개키로 파일별 대조표를 암호화하고, 복원할 때는 대응하는 개인키가 필요합니다. 파일명으로 키를 만들지 않습니다. 대조표(특히 원본 전체를 암호화해 담는 XLSX 대조표)와 개인키, 복원본은 모델이나 채팅에 보내지 않습니다.
@@ -43,7 +46,7 @@ python scripts/privacy.py restore prompt-review/masked.txt /private/vault/JOB.ag
 
 자유문에서 `202동1504호에`나 `305동 702호로`는 동·호수 값만 가리고 조사는 남깁니다. `101-1203호`처럼 동 표시가 없는 형태는 문서번호와 구별하기 위해 명시적인 주소 문맥 또는 같은 줄의 도로명주소 근거를 요구합니다. 영문 이름은 이름·고객 표지, 호칭 또는 사람의 행동을 나타내는 문맥에서 후보로 봅니다. 소문자 여권번호, 11자리 계좌 형태, 나뉜 주민등록번호 조각은 각각에 맞는 명시적인 표지를 중심으로 확인합니다. 이런 경계 규칙은 임의의 이름이나 주소를 문맥 없이 모두 찾는 기능이 아닙니다.
 
-**복원표 찾기:** 명령이 돌려주는 `mapping`은 실제 파일명입니다. 위의 `/private/vault/JOB.age`를 이 파일의 로컬 경로로 바꾸세요. 기본 폴더는 Windows `%LOCALAPPDATA%/financial-privacy/mappings`, Linux `${XDG_CONFIG_HOME:-$HOME/.config}/financial-privacy/mappings`입니다. 필요할 때는 기존의 소유자 전용 비동기화 절대 경로를 `--vault-dir`로 지정할 수 있습니다. v1.2.1 이전의 `mapping.age`는 새 위치로 옮기지 않아도 명시한 경로에서 복원됩니다. 가림 계정에는 공개키만 두고 개인키는 별도 복원 계정이나 승인된 오프라인 보관소에 두는 구성을 권합니다. 폴더만 나눠도 같은 계정에서 실행되는 도구를 격리할 수는 없습니다. 기본 `identity.agekey` 파일은 암호화된 파일이 아니라 소유자 권한으로 보호하는 개인키입니다. 같은 계정에서 실행되는 도구나 백업의 접근 권한을 함께 관리해야 합니다. 가림 출력 폴더와 대조표 폴더는 어느 쪽도 상대 폴더의 하위에 둘 수 없습니다.
+**복원표 찾기:** 명령이 돌려주는 `mapping`은 실제 파일명입니다. 위의 `/private/vault/JOB.age`를 이 파일의 로컬 경로로 바꾸세요. 기본 폴더는 Windows `%LOCALAPPDATA%/financial-privacy/mappings`, Linux `${XDG_CONFIG_HOME:-$HOME/.config}/financial-privacy/mappings`입니다. 필요할 때는 기존의 소유자 전용 비동기화 절대 경로를 `--vault-dir`로 지정할 수 있습니다. v1.2.1 이전의 `mapping.age`는 새 위치로 옮기지 않아도 명시한 경로에서 복원됩니다. 가림 계정에는 공개키만 두고 개인키는 별도 복원 계정이나 승인된 오프라인 보관소에 두는 구성을 권합니다. 폴더만 나눠도 같은 계정에서 실행되는 도구를 격리할 수는 없습니다. 위의 권장 구성은 암호화된 `identity.agekey.age`를 사용합니다. 호환 경로의 `identity.agekey`는 암호화하지 않고 소유자 권한으로 보호하는 기존 개인키입니다. 같은 계정에서 실행되는 도구나 백업의 접근 권한을 함께 관리해야 합니다. 가림 출력 폴더와 대조표 폴더는 어느 쪽도 상대 폴더의 하위에 둘 수 없습니다.
 
 **복원·가림이 중단될 때:** `E09`는 폴더 분리 또는 로컬 권한 확인, `E10`은 복원 확인 옵션 누락, `E11`은 기존 출력과 충돌, `E12`는 키가 이미 있어서 변경하지 않았음, `E13`은 남은 토큰이 발급본과 일치하지 않거나 중복됨, `E14`는 보이는 셀에 수식이 있어 로컬에서 값 전용 사본을 준비해야 함을 뜻합니다. 복원 명령은 기본적으로 영구 감사 로그를 만들지 않습니다.
 

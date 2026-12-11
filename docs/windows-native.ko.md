@@ -17,18 +17,22 @@ age --version
 $env:PRIVACY_NATIVE_REQUIRE_AGE = '1'
 py -3.12 -m unittest discover -s tests -p 'test_windows_local_security.py' -v
 py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
+py -3.12 -m unittest discover -s tests -p 'test_feedback_v6.py' -v
+py -3.12 -m unittest discover -s tests -p 'test_feedback_v7.py' -v
 ```
 
 위 명령은 업무 파일 대신 테스트가 자체 생성한 합성 메모와 Excel을 사용합니다. 통과, 스킵, 실패를 구분하세요. 테스트는 마스킹·복원의 진입점, NTFS 접근권한, 잘못된 키와 변조된 사본 거부를 검사합니다. Excel GUI 및 회사 PC의 설정은 이 테스트만으로 보증되지 않습니다.
 
 ## 2. 실제 명령 예시
 
-현재 작업 폴더는 저장소, 작업 파일은 동기화되지 않는 전용 로컬 폴더라는 가정입니다.
+현재 작업 폴더는 저장소, 작업 파일은 동기화되지 않는 전용 로컬 폴더라는 가정입니다. 새 로컬 복원 환경에서만 키와 기록 폴더를 만드세요. 기존 키나 올바르게 설정된 기록 폴더가 있다면 해당 생성 명령을 건너뜁니다. 기록을 남기지 않으려면 기록 설정과 복원 옵션을 생략할 수 있습니다. 위 자동 검사와 별도로, 실제 PowerShell에서 암호문구를 입력해 짝 검사와 두 복원 경로를 합성 파일로 시험하세요.
 
 ```powershell
-py -3.12 scripts/privacy.py setup-local-keys
+py -3.12 scripts/privacy.py setup-local-keys --encrypt-identity
+$audit = Join-Path $env:LOCALAPPDATA 'financial-privacy-restore-audit'
+py -3.12 scripts/privacy.py setup-local-audit $audit
 py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\PrivateVault\JOB.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\PrivateVault\JOB.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore --restore-audit-dir $audit
 ```
 
 - 키 설정은 복원 컴퓨터/계정에서 한 번만 합니다. 기존 키를 덮어쓰지 않습니다. Windows 로컬 키는 `%LOCALAPPDATA%\financial-privacy` 아래에 보관합니다. 개인키에 다른 사용자의 접근권한이 설정되면 복원을 거부합니다. 관리자가 회사 정책에 따라 공개키만 마스킹 계정에 배치할 수 있습니다.

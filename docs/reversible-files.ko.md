@@ -1,17 +1,17 @@
 # 파일별 기본 마스킹과 오프라인 복원
 
-파일 마스킹의 기본 진입점은 `scripts/reversible_file.py mask`입니다. 감지한 범위를 무작위 파일별 토큰으로 바꾼 사본과 암호화된 **별도의 1:1 변환표**를 기록합니다. 기본 출력은 승인 전의 검토용입니다. 가린 사본 이외의 파일은 외부 LLM에 제공하지 않습니다. 가린 사본 자체도 미탐이 남는지 최종 확인해야 합니다.
+파일 마스킹의 기본 진입점은 `scripts/reversible_file.py mask`입니다. 감지한 범위를 무작위 파일별 토큰으로 바꾼 사본과 암호화된 **별도의 1:1 변환표**를 기록합니다. 기본 출력은 승인 전의 검토용입니다. 일반 가림 사본과 대조표는 외부 LLM에 제공하지 않습니다. 외부 처리가 승인된 작업은 [별도로 준비한 최소 입력](practical-release-gate.ko.md)만 검토한 후 전송할 수 있습니다.
 
-## 키값을 입력하지 않는 초기 설정
+## 새 복원 환경의 권장 초기 설정
 
 승인된 Windows 또는 Linux PC에 [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0)의 `age`와 `age-keygen`을 PATH에 둡니다. 합성 문서로 시작하세요.
 
 ```bash
 # 복원을 실행할 PC/OS 계정에서 처음 한 번:
-python scripts/reversible_file.py setup-local-keys
+python scripts/privacy.py setup-local-keys --encrypt-identity
 ```
 
-기본 위치는 Windows의 `%LOCALAPPDATA%\financial-privacy`, Linux의 `$XDG_CONFIG_HOME/financial-privacy/` 또는 `~/.config/financial-privacy/`입니다. `identity.agekey`(개인키)는 복원 환경에만, `recipient.agepub`(공개키)는 마스킹 환경에 제공합니다. 명령 자체는 텍스트 키, 비밀번호 또는 파일명 기반 키를 요구하지 않습니다. 파일명을 아는 사람도 만들 수 있는 값은 암호키로 쓰지 않습니다. 하이브리드 PQ age 수신자를 사용하며 이름을 바꿔도 키와 매핑에 영향이 없습니다. 마스킹 환경의 공개키는 신뢰할 수 있는 관리자가 설치하고 지문을 확인합니다. 저장 위치를 동기화 폴더나 모델이 열람할 수 있는 작업 폴더로 지정하지 않습니다.
+기본 위치는 Windows의 `%LOCALAPPDATA%\financial-privacy`, Linux의 `$XDG_CONFIG_HOME/financial-privacy/` 또는 `~/.config/financial-privacy/`입니다. `identity.agekey.age`(암호화 개인키)는 복원 환경에만, `recipient.agepub`(공개키)는 마스킹 환경에 제공합니다. age가 직접 연 로컬 터미널에서 묻는 암호문구는 키 파일을 보호하는 데 쓰이며, 명령 인자나 채팅에 넣지 않습니다. 기존 키가 있으면 다시 만들지 말고, 선택형 복원 기록은 [표준 설정](protected-local-restore.ko.md)의 절차를 따르세요. 파일명을 아는 사람도 만들 수 있는 값은 암호키로 쓰지 않습니다. 하이브리드 PQ age 수신자를 사용하며 이름을 바꿔도 키와 매핑에 영향이 없습니다. 마스킹 환경의 공개키는 신뢰할 수 있는 관리자가 설치하고 지문을 확인합니다. 저장 위치를 동기화 폴더나 모델이 열람할 수 있는 작업 폴더로 지정하지 않습니다.
 
 같은 계정에서 합성 예제를 쓰면 두 명령이 자동으로 각자의 파일을 찾습니다. 실데이터에서 실제 권한을 분리하려면 마스킹과 복원을 별도 OS 계정이나 승인된 로컬 서비스로 배포하고, 마스킹 계정에 개인키 읽기 권한을 주지 않습니다. 같은 계정에 키 두 개가 있다고 해서 자동으로 권한이 분리되지는 않습니다. 개인키를 분실하면 재발급으로 옛 매핑을 복구할 수 없으니 복원 키는 변환표와 다른 접근 제한 저장소에 백업하십시오. 도구는 키를 자동 백업하거나 이동하지 않습니다.
 
