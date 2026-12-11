@@ -19,7 +19,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-from ko_text_review import local_candidates, imported_candidates
+from ko_text_review import AMOUNT_FIELD, DOCUMENT_ID, local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
 from structured_review import field, normalize
 from result_rehydration import UnsafeResultText
@@ -168,7 +168,8 @@ DONG_PREFIX = re.compile(
 # Propagate only distinctive local values, not arbitrary dates, amounts or
 # entire memo cells. The index avoids one document scan per distinct value.
 PROPAGATED_KINDS = {'PERSON_CONTEXT', 'PHONE', 'ACCOUNT_CANDIDATE',
-                    'CARD_CANDIDATE', 'KOREAN_ID_CANDIDATE', 'GOVERNMENT_ID_CANDIDATE', 'EMAIL'}
+                    'CARD_CANDIDATE', 'KOREAN_ID_CANDIDATE', 'GOVERNMENT_ID_CANDIDATE', 'EMAIL',
+                    'CUSTOMER_IDENTIFIER','VEHICLE_NUMBER','IP_ADDRESS'}
 PROPAGATED_FIELDS = {'NAME', 'ACCOUNT', 'CARD', 'PHONE', 'IDENTIFIER'}
 NAME_TAIL = re.compile(r'(?:고객(?:님)?|씨|님|에게|께서|으로|이랑|와|과|을|를|은|는|이|가|도|께|만)(?![가-힣])')
 PROBE_WORD = re.compile(r'[가-힣]{2,}|[0-9]+|[A-Za-z0-9_]+')
@@ -221,7 +222,11 @@ def repeated_values(text, index):
                 continue
             yield start,end,False
 
-def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_index=None):
+def is_plain_amount(value):
+    raw = str(value).strip()
+    return bool(AMOUNT_FIELD.fullmatch(raw) and not local_candidates(raw))
+
+def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_index=None, mask_amounts=False):
     if address_policy not in ADDRESS_POLICIES:
         raise ValueError('unsupported address policy')
     fields = list(NOTE_FIELD.finditer(s))
@@ -236,6 +241,9 @@ def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_ind
     whole = []
     seeds = []
     for line in fields:
+        # A raw IPv6 address is prose, not a key/value pair.
+        if re.match(r'^[0-9a-f]*:',line[0],re.I) and any(k=='IP_ADDRESS' for _,_,k in local_candidates(line[0])):
+            continue
         key, value = line['key'].strip(),line['value']
         a,b = line.span('value')
         if normalize(key) in PHYSICAL_ADDRESS:
@@ -254,9 +262,18 @@ def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_ind
         elif (key=='STATUS' and value in {'PARTIAL','RECEIVED','PENDING'}) or (
                 key=='NEXT' and value in {'1400','1500','1600'}):
             continue
+        elif re.search(r'[.!?。！？][ \t]+', key) and field(key)=='UNKNOWN':
+            # A colon following a completed sentence inside prose is not a
+            # record header. Keep the sentence and apply the independent scan.
+            continue
         elif prompt and normalize(key) in PROMPT_HEADINGS:
             # A syntactic heading is not a privacy exception. The independent
             # whole-text scan below still examines every value under it.
+            continue
+        elif DOCUMENT_ID.fullmatch(line[0]):
+            # Preserve a clear document ID as labelled; free text/other sensitive values still win below.
+            continue
+        elif field(key)=='FINANCIAL' and not mask_amounts and is_plain_amount(value):
             continue
         elif field(key)!='UNKNOWN':
             if field(key) in PROPAGATED_FIELDS:
@@ -266,7 +283,7 @@ def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_ind
             whole.append((*line.span(),False))
     # Only suppress the ADDRESS rule inside the requested address field.
     # Phone, email, and independently reviewed local spans still win.
-    candidates = local_candidates(s)
+    candidates = local_candidates(s,mask_amounts=mask_amounts)
     whole.extend((a,b,False) for a,b,kind in candidates
                  if kind != 'ADDRESS_CANDIDATE' or not any(lo<=a and b<=hi for lo,hi in exceptions))
     if extra:
@@ -298,14 +315,14 @@ def supplied_terms(text, terms):
     return hits
 
 
-def offsets_json(s, jsonl):
+def offsets_json(s, jsonl, mask_amounts=False):
     decoder=json.JSONDecoder(parse_constant=lambda _:(_ for _ in ()).throw(ValueError('invalid JSON literal')))
     out=[]
     def scan(part, base):
         def ws(i):
             while i<len(part) and part[i] in ' \t\r\n': i+=1
             return i
-        def value(i,d):
+        def value(i,d,plain_amount=False):
             if d>24:raise ValueError('nesting')
             i=ws(i)
             if i==len(part):raise ValueError('missing JSON value')
@@ -324,14 +341,15 @@ def offsets_json(s, jsonl):
                         i=ws(i)
                         if i>=len(part) or part[i]!=':':raise ValueError('missing JSON colon')
                         i+=1
-                    i=ws(value(i,d+1))
+                    i=ws(value(i,d+1,obj and field(key)=='FINANCIAL' and not mask_amounts))
                     if i>=len(part):raise ValueError('unclosed JSON')
                     if part[i]==end:return i+1
                     if part[i]!=',':raise ValueError('bad JSON separator')
                     i=ws(i+1)
             else:
-                _,end=decoder.raw_decode(part,i)
-                out.append((base+i,base+end,True))
+                decoded,end=decoder.raw_decode(part,i)
+                if not (plain_amount and is_plain_amount(decoded)):
+                    out.append((base+i,base+end,True))
                 if len(out)>MAX_SLOTS:raise ValueError('too many values')
                 return end
         start=ws(0)
@@ -345,7 +363,7 @@ def offsets_json(s, jsonl):
     else:scan(s,0)
     return out
 
-def offsets_table(s, sep, layout):
+def offsets_table(s, sep, layout, mask_amounts=False):
     # Validate CSV/TSV with the standard parser, then map exact source lexemes.
     rows=list(csv.reader(io.StringIO(s,newline=''),strict=True,delimiter=sep))
     if not rows or not rows[0] or sum(map(len,rows))>MAX_SLOTS:
@@ -387,6 +405,9 @@ def offsets_table(s, sep, layout):
     for i,(row,rec) in enumerate(zip(rows,records)):
         for j,(v,(a,b)) in enumerate(zip(row,rec)):
             label = (i==0 if layout=='columns' else j==0)
+            header=(rows[0][j] if layout=='columns' else row[0])
+            if not label and not mask_amounts and field(header)=='FINANCIAL' and is_plain_amount(v):
+                continue
             if not label or field(v)=='UNKNOWN':
                 if b>a:out.append((a,b,False))
     return out
@@ -401,7 +422,7 @@ def merged_hits(hits):
         else:cooked.append((a,b,quote))
     return cooked
 
-def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,terms=None):
+def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,terms=None,mask_amounts=False):
     if terms is not None and not prompt:
         raise ValueError('term list is supported by prompt mode only')
     if prompt and (suffix != '.txt' or address_policy != 'mask'):
@@ -413,15 +434,15 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
     bom=int(text.startswith('\ufeff'));s=text[bom:]
     if suffix in ('.json','.jsonl'):
         if extra:raise ValueError('external spans are text-only')
-        hits=offsets_json(s,suffix=='.jsonl')
+        hits=offsets_json(s,suffix=='.jsonl',mask_amounts)
     elif suffix in ('.csv','.tsv'):
         if extra:raise ValueError('external spans are text-only')
-        hits=offsets_table(s,'\t' if suffix=='.tsv' else ',',layout)
+        hits=offsets_table(s,'\t' if suffix=='.tsv' else ',',layout,mask_amounts)
     elif suffix in ('.txt','.md','.markdown'):
         if suffix in ('.md','.markdown') and re.search(r'(?m)^(?:\s*\||[ :|-]*---[ :|-]*\|)',s):
             raise ValueError('Markdown table is not a reversible plain note')
         if bom and extra:raise ValueError('external spans require UTF-8 without BOM')
-        hits=offsets_plain(s,extra,address_policy,prompt=prompt)
+        hits=offsets_plain(s,extra,address_policy,prompt=prompt,mask_amounts=mask_amounts)
         if terms is not None:
             hits.extend(supplied_terms(s,terms))
     else:raise ValueError('unsupported default reversible format')
@@ -449,7 +470,7 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
     return masked,{'format':RECEIPT,'job':job,'suffix':suffix,'masked_sha256':digest(masked),
                    'original_sha256':digest(raw),'slots':m}
 
-def make_xlsx_mask(raw, layout, *, stats=None):
+def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False):
     from reversible_xlsx import project_xlsx
     job = secrets.token_hex(16)
     slots = []
@@ -473,7 +494,7 @@ def make_xlsx_mask(raw, layout, *, stats=None):
     def cell(text):
         parts = []
         pos = 0
-        for a, b, _ in merged_hits(offsets_plain(text, None, workbook_index=workbook_index)):
+        for a, b, _ in merged_hits(offsets_plain(text, None, workbook_index=workbook_index,mask_amounts=mask_amounts)):
             parts.extend((text[pos:a], token(text[a:b])))
             pos = b
         result = ''.join(parts) + text[pos:]
@@ -481,7 +502,7 @@ def make_xlsx_mask(raw, layout, *, stats=None):
             stats['residual_number_runs'] += residual_number_runs(result)
         return result
 
-    masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect)
+    masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect, keep_amount=None if mask_amounts else is_plain_amount)
     if not slots:
         raise ValueError('no workbook candidates; human review required')
     return masked, {'format': XLSX_RECEIPT, 'job': job, 'suffix': '.xlsx',
@@ -489,9 +510,9 @@ def make_xlsx_mask(raw, layout, *, stats=None):
                     'slots': slots, 'original_workbook': base64.b64encode(raw).decode('ascii')}
 
 
-def private_vault(vault, directory):
+def require_private_directory(vault):
     if not vault.is_absolute() or vault.is_symlink():
-        raise ValueError('separate private vault required')
+        raise ValueError('private directory required')
     if WINDOWS:
         from windows_local_security import require_local, check_private
         vault = require_local(vault)
@@ -499,15 +520,53 @@ def private_vault(vault, directory):
     else:
         info = vault.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError('separate private vault required')
+            raise ValueError('private directory required')
+    return vault
+
+
+def private_vault(vault, directory):
+    vault = require_private_directory(vault)
     vault = vault.resolve(strict=True)
     preview = directory.resolve()
-    if not vault.is_dir() or preview == vault or preview in vault.parents:
+    if not vault.is_dir() or preview == vault or preview in vault.parents or vault in preview.parents:
         raise ValueError('separate private vault required')
     return vault
 
 
-def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None):
+def default_vault(directory):
+    root = require_private_directory(config())
+    if WINDOWS:
+        from windows_local_security import restrict_private
+    vault=root/'mappings'
+    # Reject overlapping output before creating any subdirectory.
+    preview=directory.resolve()
+    target=vault.resolve()
+    if preview==target or preview in target.parents or target in preview.parents:
+        raise ValueError('separate private vault required')
+    if WINDOWS:
+        # Publishing the final name before setting its protected DACL lets
+        # another first-use process see the inherited ACL and fail spuriously.
+        # Stage an empty directory on the same volume. Windows rename never
+        # replaces an existing target. Validate whichever directory won.
+        if not vault.exists():
+            stage = Path(tempfile.mkdtemp(prefix='.mappings-stage-', dir=root))
+            try:
+                restrict_private(stage)
+                try:
+                    stage.rename(vault)
+                except FileExistsError:
+                    pass
+                else:
+                    stage = None
+            finally:
+                if stage is not None:
+                    stage.rmdir()
+    else:
+        vault.mkdir(mode=0o700, exist_ok=True)
+    return private_vault(vault,directory)
+
+
+def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None,mask_amounts=False,legacy_private_pair=False):
     ext=path.suffix.lower()
     if prompt and (ext != '.txt' or address_policy != 'mask'):
         raise ValueError('unsupported prompt format or policy')
@@ -516,7 +575,12 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
     if WINDOWS:
         from windows_local_security import require_local, restrict_private
         directory = require_local(directory)
-    vault = private_vault(vault_dir,directory) if vault_dir is not None else None
+    if legacy_private_pair:
+        if vault_dir is not None:
+            raise ValueError('conflicting vault options')
+        require_private_directory(directory.parent.absolute())
+    vault = (None if legacy_private_pair else default_vault(directory) if vault_dir is None
+             else private_vault(vault_dir,directory))
     raw=read_regular(path,MAX_WORKBOOK if ext == '.xlsx' else MAX_SOURCE)
     if source_sha256 is not None and (not HEX.fullmatch(source_sha256) or digest(raw)!=source_sha256):
         raise ValueError('changed staged source')
@@ -524,12 +588,12 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
     stats = {'residual_number_runs': 0}
     if ext == '.xlsx':
         if context:raise ValueError('context spans unsupported for workbook')
-        masked,receipt=make_xlsx_mask(raw,layout,stats=stats)
+        masked,receipt=make_xlsx_mask(raw,layout,stats=stats,mask_amounts=mask_amounts)
     else:
         extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
         terms=read_regular(term_file,32_768).decode('utf-8-sig') if term_file else None
         masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
-                                 address_policy=address_policy,prompt=prompt,terms=terms)
+                                 address_policy=address_policy,prompt=prompt,terms=terms,mask_amounts=mask_amounts)
         stats['residual_number_runs'] = residual_number_runs(masked.decode('utf-8'))
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
@@ -705,6 +769,9 @@ def main():
     mp.add_argument('--local-context-spans',type=Path)
     mp.add_argument('--vault-dir',type=Path,help='Absolute existing private nonsynced directory for the encrypted mapping')
     mp.add_argument('--local-sensitive-terms',type=Path,help='Exact private aliases, one per line; stays local')
+    for mode in (m,mp):
+        mode.add_argument('--mask-amounts',action='store_true',help='Also mask financial amounts')
+    m.add_argument('--legacy-private-pair',action='store_true',help=argparse.SUPPRESS)
     c=modes.add_parser('check-pair');c.add_argument('masked',type=Path);c.add_argument('mapping',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
@@ -730,9 +797,9 @@ def main():
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256,
-                                    vault_dir=a.vault_dir)
+                                    vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,legacy_private_pair=a.legacy_private_pair)
         elif a.cmd=='mask-prompt':ans=mask(a.source,a.output_dir,'auto',a.local_context_spans,prompt=True,
-                                                term_file=a.local_sensitive_terms,vault_dir=a.vault_dir)
+                                                term_file=a.local_sensitive_terms,vault_dir=a.vault_dir,mask_amounts=a.mask_amounts)
         elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
         elif a.cmd=='prepare-result-xlsx':
@@ -752,6 +819,9 @@ def main():
     except UnsafeResultText:
         print('BLOCKED_REVIEW_REQUIRED E08: edited result must not contain links or active markup.',file=sys.stderr)
         return 2
+    except FileExistsError:
+        print('BLOCKED_REVIEW_REQUIRED E11: the output already exists; choose a new output.',file=sys.stderr)
+        return 2
     except (FileNotFoundError,UnicodeDecodeError,ValueError) as exc:
         if isinstance(exc,FileNotFoundError):
             detail = 'E02: a required local input or key file was not found.'
@@ -767,6 +837,13 @@ def main():
                 'wrong, edited, or unsupported pair':'E07: original masking and map do not match.',
                 'paired format mismatch':'E07: the selected file and map formats do not match.',
                 'separate private vault required':'E09: use an existing separate owner-only directory.',
+                'private directory required':'E09: use an existing separate owner-only directory.',
+                'Windows local path or private ACL verification failed':'E09: check the local Windows path and owner-only permissions.',
+                'explicit local restore required':'E10: explicit local restore confirmation is required.',
+                'explicit local approval required':'E10: explicit local restore confirmation is required.',
+                'existing keys; no replacement':'E12: local keys already exist and were not replaced.',
+                'unissued, modified or repeated token':'E13: result contains an unissued, changed, or repeated token.',
+                'visible formulas require a values-only source':'E14: workbook contains visible formulas; use a local values-only copy.',
             }.get(exc.args[0] if len(exc.args)==1 and isinstance(exc.args[0],str) else None,
                   'verify local key setup, supported source, and exact file pair.')
         print('BLOCKED_REVIEW_REQUIRED '+detail,file=sys.stderr)

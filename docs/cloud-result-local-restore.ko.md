@@ -22,11 +22,11 @@ python scripts/merge_xlsx_local.py ABSOLUTE_INPUT_FOLDER --output ABSOLUTE_NEW_X
 4. 로컬 터미널에서 `plan-result`를 실행하고 상태·누락 개수와 가린 결과의 배치를 직접 검토합니다. `--pair`는 각각 **로컬에서 최초 발급한** 가린 사본과 암호화 대조표입니다. 모델이 반환한 파일이나 대조표를 신뢰된 짝으로 등록하지 않습니다.
 
 ```sh
-python scripts/reversible_file.py prepare-result-xlsx A/masked.xlsx --mapping A/mapping.age --output REVIEW-A.xlsx
-python scripts/reversible_file.py prepare-result-xlsx B/masked.xlsx --mapping B/mapping.age --output REVIEW-B.xlsx
+python scripts/reversible_file.py prepare-result-xlsx A/masked.xlsx --mapping /private/vault/JOB_A.age --output REVIEW-A.xlsx
+python scripts/reversible_file.py prepare-result-xlsx B/masked.xlsx --mapping /private/vault/JOB_B.age --output REVIEW-B.xlsx
 # 두 파일에는 실정보를 넣지 말고 합성 응답을 로컬에서 준비.
-python scripts/privacy.py plan-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age
-python scripts/privacy.py restore-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age --approval-digest PLAN_DIGEST --output NEW_LOCAL_RESULT.xlsx --confirm-local-restore
+python scripts/privacy.py plan-result RESULT.xlsx --pair A/masked.xlsx /private/vault/JOB_A.age --pair B/masked.xlsx /private/vault/JOB_B.age
+python scripts/privacy.py restore-result RESULT.xlsx --pair A/masked.xlsx /private/vault/JOB_A.age --pair B/masked.xlsx /private/vault/JOB_B.age --approval-digest PLAN_DIGEST --output NEW_LOCAL_RESULT.xlsx --confirm-local-restore
 ```
 
 `PLAN_DIGEST`는 위 검토에서 나온 승인 대상의 해시입니다. 내용이 바뀌면 다시 검토합니다. 기본값으로 모델에 키를 맡기거나, 가리기 직후 복원을 예약하거나, 결과를 자동 전송하지 않습니다. **`restore`는 이전과 같이 원본 바이트를 복구하는 별도 명령입니다.** 새 결과에 원래 값을 채울 때는 `restore-result`를 사용합니다.
@@ -45,7 +45,9 @@ python scripts/privacy.py restore-result RESULT.xlsx --pair A/masked.xlsx A/mapp
 - XLSX는 기존처럼 값 중심의 지원 형식이어야 합니다. 남긴 토큰은 그 행을 식별하는 `__FP_ROW_ID__`와 원래 열 이름과 함께 유지하세요. 행·열 순서와 시트 배치는 바꿀 수 있지만 토큰을 다른 행이나 열로 옮기거나 같은 토큰을 반복하면 복원을 거부합니다. 잘린 토큰처럼 알아볼 수 있는 변조와 미등록 토큰도 거부합니다. 토큰이 흔적 없이 삭제됐는지는 기술적으로 의도된 제외와 구분할 수 없으므로 사람이 누락 수와 결과를 확인해야 합니다.
 - 고정된 키, 원본과 일반 가림 사본, 암호화 대조표 및 복원본은 외부에 전송하지 않습니다. 전송을 승인한 최소 데이터 경로와 이 로컬 복원 시험은 별개입니다.
 
+예시의 `/private/vault/JOB*.age`는 가리기 출력에 표시된 실제 복원표 이름과 로컬 보관 경로로 바꾸세요.
+
 ```text
-python scripts/privacy.py plan-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age --allow-omissions
-python scripts/privacy.py restore-result RESULT.xlsx --pair A/masked.xlsx A/mapping.age --pair B/masked.xlsx B/mapping.age --allow-omissions --approval-digest REVIEWED_DIGEST --output RESTORED.xlsx --confirm-local-restore
+python scripts/privacy.py plan-result RESULT.xlsx --pair A/masked.xlsx /private/vault/JOB_A.age --pair B/masked.xlsx /private/vault/JOB_B.age --allow-omissions
+python scripts/privacy.py restore-result RESULT.xlsx --pair A/masked.xlsx /private/vault/JOB_A.age --pair B/masked.xlsx /private/vault/JOB_B.age --allow-omissions --approval-digest REVIEWED_DIGEST --output RESTORED.xlsx --confirm-local-restore
 ```

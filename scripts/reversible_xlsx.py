@@ -65,13 +65,16 @@ def _label(value):
     return isinstance(value, str) and field(value) != "UNKNOWN"
 
 
-def _sensitive(grid, layout):
+def _sensitive(grid, layout, keep_amount=None):
     """Return compact-grid coordinates whose complete values should be masked."""
     selected = set()
+    financial = lambda v: isinstance(v,str) and field(v) == 'FINANCIAL'
+    keep = lambda key, value: keep_amount is not None and financial(key) and keep_amount(value)
+
     if layout == "pairs":
         return {
             (r, 1) for r, row in enumerate(grid)
-            if len(row) == 2 and row[0] is not None and row[1] is not None
+            if len(row) == 2 and row[0] is not None and row[1] is not None and not keep(row[0],row[1])
         }
     if layout == "columns":
         # Explicit columns treats the first nonempty row as the header.
@@ -79,19 +82,21 @@ def _sensitive(grid, layout):
         if first is not None:
             cols = [c for c, value in enumerate(grid[first]) if _label(value)]
             for r in range(first + 1, len(grid)):
-                selected.update((r, c) for c in cols)
+                selected.update((r, c) for c in cols if not keep(grid[first][c],grid[r][c]))
         return selected
 
     # Automatic recognizes both roles when the layout is ambiguous: a
     # recognized label can designate a value on its right or the column
     # below it. Do not let a blank spacer row stop column protection.
     protected_columns = set()
+    column_keys = {}
     first_columns = None
     for r, row in enumerate(grid):
         cols = [c for c, value in enumerate(row)
                 if _label(value) and (first_columns is None or c not in first_columns)]
         selected.update((r, c) for c in protected_columns
-                        if c not in cols or (first_columns is not None and c in first_columns))
+                        if (c not in cols or (first_columns is not None and c in first_columns))
+                        and not keep(column_keys.get(c),row[c]))
         repeated_pairs = len(cols) > 1 and all(
             c + 1 < len(row) and row[c + 1] is not None and not _label(row[c + 1])
             for c in cols
@@ -103,8 +108,12 @@ def _sensitive(grid, layout):
             first_columns = (set(cols) if any(c + 1 in cols for c in cols) else set())
         if len(cols) == 1 or repeated_pairs:
             for c in cols:
-                if c + 1 < len(row) and row[c + 1] is not None and not _label(row[c + 1]):
+                if (c + 1 < len(row) and row[c + 1] is not None and not _label(row[c + 1])
+                        and not keep(row[c],row[c+1])):
                     selected.add((r, c + 1))
+        for c in cols:
+            if c not in protected_columns or not financial(row[c]):
+                column_keys[c]=row[c]
         protected_columns.update(cols)
     return selected
 
@@ -127,7 +136,7 @@ def _set_output(sheet, row, col, val):
         cell.data_type = "s"
 
 
-def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_values=None):
+def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_values=None, keep_amount=None):
     """Return new review workbook bytes. No formula, link, comment or styles are copied.
 
     Visible formula or merged cells, malformed packages and oversize input are
@@ -181,7 +190,7 @@ def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_va
                 grid.append(row)
             if layout == "pairs" and (len(cols) != 2 or any(row[0] is None and row[1] is not None for row in grid)):
                 raise ValueError("ambiguous key-value layout")
-            selected = _sensitive(grid, layout)
+            selected = _sensitive(grid, layout, keep_amount)
             prepared.append((grid,selected))
         if collect_values:
             # A repeated value outside its recognized field must still be masked.

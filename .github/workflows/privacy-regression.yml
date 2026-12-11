@@ -120,6 +120,8 @@ jobs:
           if ((age --version) -ne 'v1.4.0') { throw 'age runtime mismatch' }
           python -m unittest discover -s tests -p test_windows_local_security.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_review_121_regression.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_reversible_xlsx.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_python_first.py -v

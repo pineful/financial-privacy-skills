@@ -81,7 +81,8 @@ class FinalPythonSamples(unittest.TestCase):
         terms=self.root/"검토용 별칭.txt"
         terms.write_bytes("테스트전용별숲지점\n".encode("utf-8"))
         review=self.root/"프롬프트 검토본"
-        self.cli("mask-prompt",prompt,"--output-dir",review,"--local-sensitive-terms",terms)
+        report=self.cli("mask-prompt",prompt,"--output-dir",review,"--local-sensitive-terms",terms)
+        vault=self.root/"keys"/"financial-privacy"/"mappings"
         # This receiver has no original/map/key and never opens a socket.
         outbound=(review/"masked.txt").read_bytes()
         for marker in {x[2] for x in samples}:
@@ -93,7 +94,7 @@ class FinalPythonSamples(unittest.TestCase):
         result=self.root/"텍스트 응답.txt"
         result.write_bytes("".join(f"Returned {i:04d}: {TOKEN.findall(received[i+1])[0]}\n"
                                   for i in chosen).encode())
-        pair=("--pair",review/"masked.txt",review/"mapping.age")
+        pair=("--pair",review/"masked.txt",vault/report["mapping"])
         plan=self.cli("plan-result",result,*pair,"--allow-omissions")
         self.assertEqual((plan["matched_tokens"],plan["omitted_tokens"]),(400,100))
         out=self.root/"텍스트 결과.txt"
@@ -114,8 +115,8 @@ class FinalPythonSamples(unittest.TestCase):
             source=self.root/f"원본 {source_id}.xlsx"
             make_book(source,("계좌번호","상태"),records)
             review=self.root/f"검토 {source_id}"
-            self.cli("mask",source,"--output-dir",review,"--layout","columns")
-            masked,mapping=review/"masked.xlsx",review/"mapping.age"
+            report=self.cli("mask",source,"--output-dir",review,"--layout","columns")
+            masked,mapping=review/"masked.xlsx",vault/report["mapping"]
             input_pairs.extend(("--pair",masked,mapping))
             part=self.root/f"행 ID 검토 {source_id}.xlsx"
             self.cli("prepare-result-xlsx",masked,"--mapping",mapping,"--output",part,entry=ENGINE)

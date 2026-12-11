@@ -38,6 +38,11 @@ class PythonFirst(unittest.TestCase):
         self.assertNotIn("AGE-SECRET-KEY-", run.stdout + run.stderr)
         return run.stdout
 
+    def mapping(self, report, folder):
+        self.assertEqual(report["mapping_location"],"PRIVATE_VAULT")
+        self.assertEqual(list(folder.iterdir()),[folder/report["masked"]])
+        return self.root/"config"/"financial-privacy"/"mappings"/report["mapping"]
+
     def test_unknown_or_experimental_command_never_dispatches(self):
         self.assertIn("No model", self.call("--help"))
         self.call("cloud-stage-mask", success=False)
@@ -54,9 +59,9 @@ class PythonFirst(unittest.TestCase):
         source = self.root / "가상 문서.txt"
         source.write_bytes(f"이메일: {MARKER}\n상태: 완료\n".encode())
         work = self.root / "새 검토"
-        self.assertEqual(json.loads(self.call("mask", source, "--output-dir", work))["state"],
-                         "REVIEW_REQUIRED")
-        masked, mapping = work / "masked.txt", work / "mapping.age"
+        report=json.loads(self.call("mask", source, "--output-dir", work))
+        self.assertEqual(report["state"],"REVIEW_REQUIRED")
+        masked, mapping = work / "masked.txt", self.mapping(report,work)
         self.assertNotIn(MARKER.encode(), masked.read_bytes())
         self.assertTrue(mapping.read_bytes().startswith(b"age-encryption.org/v1\n"))
         self.call("check-pair", masked, mapping)
@@ -79,9 +84,9 @@ class PythonFirst(unittest.TestCase):
         source=self.root/"prompt.txt"
         source.write_text(f"이메일: {MARKER}\n요청: 출력 형식을 바꿔줘. {second}\n",encoding="utf-8")
         out=self.root/"review"
-        self.assertEqual(json.loads(self.call("mask-prompt",source,"--output-dir",out))["prompt_preview"],
-                         "MANUAL_REVIEW_ONLY")
-        masked,mapping=out/"masked.txt",out/"mapping.age"
+        report=json.loads(self.call("mask-prompt",source,"--output-dir",out))
+        self.assertEqual(report["prompt_preview"],"MANUAL_REVIEW_ONLY")
+        masked,mapping=out/"masked.txt",self.mapping(report,out)
         outgoing=masked.read_text(encoding="utf-8")
         self.assertNotIn(MARKER,outgoing)
         self.assertNotIn(second,outgoing)
@@ -125,12 +130,12 @@ class PythonFirst(unittest.TestCase):
         glossary=self.root/"비공개 용어.txt"
         glossary.write_bytes(("\n".join(examples[-2:])+"\n").encode("utf-8"))
         folder=self.root/"검토"
-        self.call("mask-prompt",raw,"--output-dir",folder,"--local-sensitive-terms",glossary)
+        report=json.loads(self.call("mask-prompt",raw,"--output-dir",folder,"--local-sensitive-terms",glossary))
         preview=(folder/"masked.txt").read_text(encoding="utf-8")
         for value in examples:
             self.assertNotIn(value,preview)
         self.assertIn("아래 사항을 표로 정리해줘.",preview)
         restored=self.root/"확인 복원.txt"
-        self.call("restore",folder/"masked.txt",folder/"mapping.age","--output",restored,
+        self.call("restore",folder/"masked.txt",self.mapping(report,folder),"--output",restored,
                   "--confirm-local-restore")
         self.assertEqual(restored.read_bytes(),raw.read_bytes())

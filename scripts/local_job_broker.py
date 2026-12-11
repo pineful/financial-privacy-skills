@@ -87,7 +87,7 @@ def run_job(root, name, arguments):
                 and re.fullmatch(r'[0-9a-f]{64}',record['source_sha256'])):
             policy=record['address_policy']
             args=[op,local_path(record['source']),'--output-dir',str(d/'result'),'--layout',record['layout'],
-                  '--address-policy',policy,'--expected-source-sha256',record['source_sha256']]
+                  '--legacy-private-pair','--address-policy',policy,'--expected-source-sha256',record['source_sha256']]
             expected='REVIEW_REQUIRED' if policy=='mask' else 'LOCAL_ONLY'
         elif op=='restore-result' and set(record)=={'kind','result','pairs','digest'} and re.fullmatch(r'[0-9a-f]{64}',record['digest']):
             path=local_path(record['result'])

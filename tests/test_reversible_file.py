@@ -54,8 +54,10 @@ class ReversibleCLI(unittest.TestCase):
         rec=self.call('mask',src,'--output-dir',d,*opts,config=self.mask_config,ok=True)
         self.assertEqual(rec['state'],'REVIEW_REQUIRED')
         masked=d/rec['masked']
-        enc=d/rec['mapping']
-        self.assertEqual(enc.name,'mapping.age')
+        self.assertEqual(list(d.iterdir()),[masked])
+        self.assertEqual(rec['mapping_location'],'PRIVATE_VAULT')
+        enc=self.mask_config/'financial-privacy'/'mappings'/rec['mapping']
+        self.assertRegex(enc.name,r'^[0-9a-f]{32}\.age$')
         self.assertTrue(enc.read_bytes().startswith(b'age-encryption.org/v1\n'))
         for x in MUST_HIDE:
             self.assertNotIn(x.encode(),masked.read_bytes())
