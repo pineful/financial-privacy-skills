@@ -110,3 +110,7 @@ Use `ko`, `en` or `ja` to choose transcription language. A plain-text local name
 
 ### Optional local address policy
 For one-field-per-line UTF-8 TXT notes only, choose `--address-policy mask` (default), `keep` (keep physical address), or `dong` (keep an explicitly written Korean locality prefix through dong, otherwise mask the whole address). This changes only the local review copy and does not expand the outbound schema. Automatic prompt routing in vendor apps has not been verified. [Details and checklist](practical-release-gate.ko.md).
+
+### Review checks and separate map storage
+
+Use `--vault-dir` to write an encrypted map to a separate existing owner-only directory that is not synced. Keep the private identity on a separate authorized restore account or device for work use; folder separation alone does not protect against another process using the same account. A count of remaining long digit sequences is a review aid, not a safety result. Edited TXT containing links or active markup is held. Inspect restored results in a local plain-text editor. See the [installation and synthetic validation checklist](quickstart.ko.md).

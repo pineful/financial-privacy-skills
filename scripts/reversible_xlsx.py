@@ -127,7 +127,7 @@ def _set_output(sheet, row, col, val):
         cell.data_type = "s"
 
 
-def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None):
+def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_values=None):
     """Return new review workbook bytes. No formula, link, comment or styles are copied.
 
     Visible formula or merged cells, malformed packages and oversize input are
@@ -153,10 +153,11 @@ def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None):
         dest = Workbook()
         dest.remove(dest.active)
         total = 0
+        prepared = []
         for sheet in source.worksheets:
             if sheet.sheet_state != "visible":
                 continue
-            if len(dest.worksheets) >= MAX_SHEETS or sheet.merged_cells.ranges:
+            if len(prepared) >= MAX_SHEETS or sheet.merged_cells.ranges:
                 raise ValueError("unsupported visible workbook structure")
             total += sheet.max_row * sheet.max_column
             if total > MAX_GRID:
@@ -181,6 +182,13 @@ def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None):
             if layout == "pairs" and (len(cols) != 2 or any(row[0] is None and row[1] is not None for row in grid)):
                 raise ValueError("ambiguous key-value layout")
             selected = _sensitive(grid, layout)
+            prepared.append((grid,selected))
+        if collect_values:
+            # A repeated value outside its recognized field must still be masked.
+            # Conservative: do not use arbitrary other sources such as hidden cells.
+            collect_values(_text(grid[r][c]) for grid, selected in prepared
+                           for r,c in selected if grid[r][c] is not None)
+        for grid,selected in prepared:
             out = dest.create_sheet(f"Sheet{len(dest.worksheets)+1}")
             for r, row in enumerate(grid):
                 for c, val in enumerate(row):

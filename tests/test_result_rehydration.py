@@ -1,4 +1,5 @@
 """Run the local edited-result flow against real age and disposable synthetic data."""
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 
@@ -14,6 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'reversible_file.py'
 SYNTHETIC = ('MOCK-ID-A-DEF', 'MOCK-ID-B-XYZ', 'MOCK-AS-TEXT')
 WINDOWS = sys.platform == 'win32'
+sys.path.insert(0, str(SCRIPT.parent))
+from ko_text_review import local_candidates
+from result_rehydration import UnsafeResultText, check_plain_result
+from reversible_file import (CryptoDependencyError, crypto, make_mask, make_xlsx_mask,
+                             residual_number_runs, restore_bytes, restore_workbook)
+
 
 
 class ResultCLI(unittest.TestCase):
@@ -89,6 +97,34 @@ class ResultCLI(unittest.TestCase):
         self.call('restore-result',pasted,'--pair',*b,'--pair',*a,
                   *options,'--confirm-local-restore',ok=False)
         self.assertEqual(target.read_text(encoding='utf-8'),expected)
+
+    def test_explicit_vault_and_edited_text_preflight(self):
+        incoming = self.p/'synthetic.txt'
+        incoming.write_text('계좌번호: '+SYNTHETIC[0],encoding='utf-8')
+        preview = self.p/'preview'
+        vault = self.p/'vault'
+        vault.mkdir(mode=0o700)
+        if WINDOWS:
+            sys.path.insert(0,str(SCRIPT.parent))
+            from windows_local_security import restrict_private
+            restrict_private(vault)
+        report = self.call('mask',incoming,'--output-dir',preview,'--vault-dir',vault)
+        self.assertEqual(report['mapping_location'],'PRIVATE_VAULT')
+        self.assertEqual([p.name for p in preview.iterdir()],['masked.txt'])
+        pair = (preview/'masked.txt', vault/report['mapping'])
+        self.call('check-pair',*pair)
+        clean = self.p/'clean.txt'
+        self.call('restore',*pair,'--output',clean,'--confirm-local-restore')
+        self.assertEqual(clean.read_bytes(),incoming.read_bytes())
+        # A benign link alone is enough to hold an edited result; no token
+        # placed in an active destination is needed to test the preflight.
+        draft = self.p/'draft.txt'
+        draft.write_text('참고 링크: https://example.invalid',encoding='utf-8')
+        self.call('plan-result',draft,'--pair',*pair,ok=False)
+        final = self.p/'restored-draft.txt'
+        self.call('restore-result',draft,'--pair',*pair,'--approval-digest','0'*64,
+                  '--output',final,'--confirm-local-restore',ok=False)
+        self.assertFalse(final.exists())
 
     def test_reviewed_omissions_preserve_shape_and_bind_approval_policy(self):
         a,b = self.txt_pair(0),self.txt_pair(1)
@@ -337,6 +373,79 @@ class ResultCLI(unittest.TestCase):
                     w.active.merge_cells('B2:B3')
                 w.save(path)
                 self.call('plan-result',path,'--pair',*pair,ok=False)
+
+
+class ReviewReportFollowup(unittest.TestCase):
+    def test_korean_finance_candidates_and_ordinary_phrases(self):
+        samples = [
+            ('합성 123456-12-123456', '123456-12-123456'),
+            ('합성 123-1234-1234-12', '123-1234-1234-12'),
+            ('합성 1234-12-1234567', '1234-12-1234567'),
+            ('합성 1234-5678-9012', '1234-5678-9012'),
+            ('시험 카드 4111111111111111', '4111111111111111'),
+            ('합성 실명번호 850315 1000000', '850315 1000000'),
+            ('합성 실명번호 8503151000000', '8503151000000'),
+            ('발신 +82 10 0000 0000', '+82 10 0000 0000'),
+            ('오늘 김하늘 고객님이 연락했다', '김하늘'),
+            ('서류에 박새봄(45세) 기재', '박새봄'),
+            ('오늘 이가온 씨가 확인', '이가온'),
+            ('가입자 1985년 3월 15일생', '1985년 3월 15일'),
+            ('예시동 777-12번지', '예시동 777-12번지'),
+            ('시험 여권 M123A0000 발급', 'M123A0000'),
+        ]
+        for text, target in samples:
+            with self.subTest(target=target):
+                i=text.index(target)
+                self.assertTrue(any(a <= i and i+len(target) <= b for a,b,_ in local_candidates(text)))
+        for text in ['상담 고객', '해당 고객', '상품 12개', '회의 2026-12-11',
+                     '상담 기록 2026년 12월 11일', '일반 범위 20-30']:
+            self.assertFalse(local_candidates(text), text)
+
+    def test_confirmed_text_values_are_masked_in_references(self):
+        source = '고객명: 김하늘\n계좌: 123456789012\n김하늘 확인 완료.\n참고 123456789012 기록\n조회 99999999'
+        raw=source.encode()
+        for prompt in (False, True):
+            masked,receipt=make_mask(raw,'.txt','columns',prompt=prompt)
+            for needle in ('김하늘','123456789012'):
+                self.assertNotIn(needle.encode(),masked)
+            self.assertEqual(restore_bytes(masked,receipt),raw)
+            self.assertEqual(residual_number_runs(masked.decode()),1)
+
+    def test_xlsx_known_value_does_not_escape_in_unlabeled_cell(self):
+        source=Workbook()
+        source.active.append(['고객명','계좌','처리내용'])
+        source.active.append(['김하늘','123456789012','김하늘 확인 완료. 참고 123456789012 기록'])
+        source.create_sheet('상담 후속').append(['김하늘 확인. 참고 123456789012 기록'])
+        out=BytesIO()
+        source.save(out)
+        source.close()
+        raw=out.getvalue()
+        for layout in ('auto','columns'):
+            masked,receipt=make_xlsx_mask(raw,layout)
+            book=load_workbook(BytesIO(masked))
+            try:
+                self.assertEqual(len(book.worksheets),2)
+                for sheet in book.worksheets:
+                    for row in sheet.values:
+                        for value in row:
+                            self.assertNotIn('김하늘',str(value))
+                            self.assertNotIn('123456789012',str(value))
+            finally:
+                book.close()
+            self.assertEqual(restore_workbook(masked,receipt),raw)
+
+    def test_plain_result_rejects_active_content_but_allows_prose(self):
+        for text in ('참고 https://example.invalid', '<a>sample</a>',
+                     '연락 mailto:example@example.invalid',
+                     '[참조]: 출처', 'www.example.invalid'):
+            with self.subTest(text=text),self.assertRaises(UnsafeResultText):
+                check_plain_result(text)
+        check_plain_result('완료: 확인된 결과 (2건)\n연락처 예시 contact@example.invalid')
+
+    def test_missing_age_has_sanitized_error_type(self):
+        with patch('reversible_file.shutil.which',return_value=None):
+            with self.assertRaises(CryptoDependencyError):
+                crypto('age')
 
 
 if __name__ == '__main__':

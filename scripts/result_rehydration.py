@@ -293,6 +293,26 @@ def pairs_to_slots(pairs, limit, reversible):
     return slots, sorted(exact_pairs), positions, row_ids
 
 
+# Edited results may be rendered by another application. The supported text
+# format is plain UTF-8, not a document containing active destinations.
+ACTIVE_CONTENT = re.compile(
+    r'(?:\b[a-z][a-z0-9+.-]{1,20}://|\b(?:mailto|tel|javascript|data|file)\s*:'
+    r'|\bwww\.|][ \t]*(?:\(|\[)|(?m:^\s*\[[^]\r\n]+\]:)'
+    r'|</?[a-z!][^<>\r\n]*>|[a-z0-9-]+(?:\.[a-z0-9-]+)+[/?#])',
+    re.IGNORECASE,
+)
+
+class UnsafeResultText(ValueError):
+    """Diagnose blocked content without reporting any URL, token or value."""
+
+def check_plain_result(text):
+    from html import unescape
+    from urllib.parse import unquote
+    normal = unicodedata.normalize('NFKC', unescape(text))
+    normal = unquote(normal)
+    if ACTIVE_CONTENT.search(normal):
+        raise UnsafeResultText('restricted edited result text')
+
 def render_result(raw, kind, slots, emit, positions, row_ids, *, allow_omissions=False):
     seen = set()
     fragments = {piece for token in slots for piece in token.split('_')[1:3]}
@@ -300,7 +320,10 @@ def render_result(raw, kind, slots, emit, positions, row_ids, *, allow_omissions
         source = raw.decode('utf-8')
         if not source.strip() or '\0' in source:
             raise ValueError('invalid UTF-8 note')
-        data = substitute(source, slots, seen, fragments).encode('utf-8')
+        check_plain_result(source)
+        rendered = substitute(source, slots, seen, fragments)
+        check_plain_result(rendered)
+        data = rendered.encode('utf-8')
         if len(data) > MAX_RENDERED_TEXT:
             raise ValueError('rendered result bounds')
         return seen, data if emit else None, set()
@@ -348,7 +371,12 @@ def render_result(raw, kind, slots, emit, positions, row_ids, *, allow_omissions
                         raise ValueError('token row or field differs from original masked source')
                 if HANDLE_RE.fullmatch(value):
                     raise ValueError('row handle outside its intended field')
+                had_token = TOKEN_RE.search(value) is not None
+                if had_token:
+                    check_plain_result(value)
                 value = substitute(value, slots, seen, fragments)
+                if had_token:
+                    check_plain_result(value)
                 restored_text += len(value.encode('utf-8'))
                 if restored_text > MAX_RENDERED_TEXT or ILLEGAL_CHARACTERS_RE.search(value):
                     raise ValueError('unsafe cell or result size')
@@ -371,6 +399,8 @@ def run(result, pairs, reversible, *, expected=None, output=None, confirmed=Fals
     if output is not None and (not confirmed or not isinstance(expected,str) or not HEX_64.fullmatch(expected)):
         raise ValueError('explicit local approval required')
     raw = reversible.read_regular(result, MAX_XLSX_BYTES if kind == '.xlsx' else MAX_TEXT_BYTES)
+    if kind == '.txt':
+        check_plain_result(raw.decode('utf-8'))
     slots, exact_pairs, positions, row_ids = pairs_to_slots(pairs, kind, reversible)
     # The strict-v2 digest remains backward compatible. A strict plan cannot
     # be replayed with omissions allowed, nor the reverse.
