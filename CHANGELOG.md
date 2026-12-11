@@ -1,6 +1,19 @@
 # Changelog
 
-## 1.2.1 (pending release)
+## Unreleased
+
+- Distinguish ambiguous Korean business labels from confidently identified names, and ordinary branch-location references from customer addresses. Summarize remaining ambiguous name candidates by count without logging the text.
+- Preserve strictly recognized consultation metadata; opt in to candidate-only review for TXT/XLSX note fields. Unknown TXT keys and direct identifier fields remain conservatively masked.
+- Accept a narrowly defined standalone versioned relative work path in plain edited text without relaxing active-link and token checks.
+
+## v1.2.2 (2026-12-11)
+
+- Fix first-use Windows concurrency by setting and verifying the private ACL before publishing the default map directory.
+- Store encrypted maps away from review copies by default, reject folder overlap in either direction, and retain compatibility with existing map files.
+- Improve Korean candidate boundaries and add customer IDs, vehicle plates, IP addresses and locality-only address candidates. Amounts are kept by default; use `--mask-amounts` to mask them.
+- Add distinct refusal messages; verify native Windows and Linux, including 1,000 synthetic records.
+
+## v1.2.1
 
 - Mask the full account number in account-particle/road-name collisions and improve Korean 3-4-6 accounts, grouped or labeled payment-card candidates, KRW amounts, and contextual name candidates.
 - Treat common abbreviated Korean worksheet headings as whole-value mask fields. Keep ordinary inventory cells and the original reversible mapping format.

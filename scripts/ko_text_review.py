@@ -72,7 +72,18 @@ MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
 GROUPED_ID = re.compile(r'(?<![0-9])[0-9]{2,6}(?:[ \t]*'+DASH+r'[ \t]*[0-9]{2,8}){2,4}(?![0-9]|[ \t]*'+DASH+r'[ \t]*[0-9])')
 CARD_DIGITS = re.compile(r'(?<![0-9])[0-9]{13,19}(?![0-9])')
 INTL_MOBILE = re.compile(r'(?<![0-9])\+82[ \t.\-]*(?:\(0\)[ \t.\-]*)?1[016789][ \t.\-]*[0-9]{3,4}[ \t.\-]*[0-9]{4}(?![0-9])')
-PERSON_HONOR = re.compile(r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?)[ \t]*(?:고객(?:님)?|씨|님|\([0-9]{1,3}세\))(?=$|[^가-힣]|(?:은|는|이|가|과|도|께|를|을|에게)(?=$|[^가-힣]))')
+PERSON_HONOR = re.compile(r'(?<![가-힣])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?)(?P<gap>[ \t]*)(?P<honor>고객(?:님)?|씨|님|\([0-9]{1,3}세\))(?=$|[^가-힣]|(?:은|는|이|가|과|도|께|를|을|에게)(?=$|[^가-힣]))')
+def uncertain_customer_name(match):
+    # "구매 고객" has the same shape as a two-syllable name. Such
+    # standalone, spaced labels need a person-field, glossary or review.
+    return (len(match['name']) == 2 and bool(match['gap'])
+            and match['honor'].startswith('고객') and match['name'] not in NOT_PERSON)
+
+
+def count_uncertain_customer_names(text):
+    return sum(uncertain_customer_name(m) for m in PERSON_HONOR.finditer(text))
+
+
 PASSPORT = re.compile(r'여권(?:[ \t]*번호)?[ \t]*[:：=]?[ \t]*(?P<value>[A-Z][0-9]{8}|[A-Z][0-9]{3}[A-Z][0-9]{4})(?![A-Z0-9])',re.I|re.ASCII)
 LOT = re.compile(r'(?<![가-힣0-9])[가-힣][가-힣0-9]{0,14}(?:동|리|가)[ \t]+(?:산[ \t]*)?[0-9]{1,5}(?:'+DASH+r'[0-9]{1,5})?[ \t]*번지(?![0-9])')
 
@@ -94,6 +105,8 @@ LOCALITY = re.compile(
     r'[가-힣]{1,14}(?:시|군|구)[ \t]+[가-힣][가-힣0-9]{0,14}(?:동|읍|면|리)'
     r'(?:[ \t]+[가-힣][가-힣0-9]{0,14}리)?'
     r'(?=$|[^가-힣0-9]|(?:으로|에서|입니다|이다|에|은|는)(?=$|[^가-힣0-9]))')
+BRANCH_AFTER = re.compile(r'[ \t]+(?:지점|영업점|출장소)(?=$|[^가-힣]|(?:에서|으로|에는|은|는|에|을|를|의|과|와)(?=$|[^가-힣]))')
+PERSONAL_ADDRESS_BEFORE = re.compile(r'(?:주소|거주지|배송지|자택|소재지)(?:는|은|가)?[ \t]*[:：=]?[ \t]*$')
 LABELED_ROAD_NO_NUMBER = re.compile(
     r'(?:배송지|거주지|도로명주소|지번주소|주소)(?:는|은|가|로는)?[ \t]*[:：=]?[ \t]+'
     r'(?P<value>(?:[가-힣]{2,16}(?:시|도|군|구)[ \t]+){0,4}'
@@ -133,7 +146,7 @@ def local_candidates(text, *, mask_amounts=False):
     for m in PERSON_SUBJECT.finditer(text):
         if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
     for m in PERSON_HONOR.finditer(text):
-        if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
+        if m['name'] not in NOT_PERSON and not uncertain_customer_name(m):add(m,'PERSON_CONTEXT','name')
     for m in INTL_MOBILE.finditer(text):add(m,'PHONE')
     for m in PASSPORT.finditer(text):add(m,'GOVERNMENT_ID_CANDIDATE','value')
     for m in PHONE.finditer(text):add(m,'PHONE')
@@ -186,7 +199,12 @@ def local_candidates(text, *, mask_amounts=False):
         roads.append(m)
         add(m,'ADDRESS_CANDIDATE')
     for m in LOT.finditer(text):add(m,'ADDRESS_CANDIDATE')
-    for m in LOCALITY.finditer(text):add(m,'ADDRESS_CANDIDATE')
+    for m in LOCALITY.finditer(text):
+        # Only locality candidates directly modifying a branch; neither
+        # street/lot patterns nor explicitly labelled addresses are exempted.
+        before = text[max(0,m.start()-36):m.start()]
+        if not (BRANCH_AFTER.match(text,m.end()) and not PERSONAL_ADDRESS_BEFORE.search(before)):
+            add(m,'ADDRESS_CANDIDATE')
     for m in LABELED_ROAD_NO_NUMBER.finditer(text):add(m,'ADDRESS_CANDIDATE','value')
     for m in UNIT.finditer(text):
         line_start = text.rfind('\n', 0, m.start())+1

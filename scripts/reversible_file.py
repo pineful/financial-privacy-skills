@@ -5,6 +5,7 @@ Never send an original, mapping, identity, or restored file to a model.
 import argparse
 import base64
 import csv
+from datetime import date
 import hashlib
 import io
 import json
@@ -19,7 +20,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-from ko_text_review import AMOUNT_FIELD, DOCUMENT_ID, local_candidates, imported_candidates
+from ko_text_review import AMOUNT_FIELD, DOCUMENT_ID, count_uncertain_customer_names, local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
 from structured_review import field, normalize
 from result_rehydration import UnsafeResultText
@@ -175,18 +176,21 @@ NAME_TAIL = re.compile(r'(?:고객(?:님)?|씨|님|에게|께서|으로|이랑|�
 PROBE_WORD = re.compile(r'[가-힣]{2,}|[0-9]+|[A-Za-z0-9_]+')
 
 def index_values(values):
-    from ko_text_review import NON_NAME_FIELD_VALUE, NOT_PERSON
+    from ko_text_review import NON_NAME_FIELD_VALUE, NOT_PERSON, SURNAMES
     index = {}
     for value in values:
         value = value.strip()
-        if not 3 <= len(value) <= 120:
+        if not 2 <= len(value) <= 120:
             continue
-        if re.fullmatch(r'[가-힣]{3,6}',value):
+        if re.fullmatch(r'[가-힣]{2,6}',value):
+            if len(value)==2 and not re.fullmatch(r'(?:'+SURNAMES+r')[가-힣]',value):
+                continue
             if value in NOT_PERSON | NON_NAME_FIELD_VALUE:
                 continue
         elif len(value) < 8 or not (sum(c.isascii() and c.isdigit() for c in value) >= 8
                   or re.fullmatch(r'[\w.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',value)
-                  or re.fullmatch(r'[A-Za-z][0-9]{3}[A-Za-z][0-9]{4}',value)):
+                  or re.fullmatch(r'[A-Za-z][0-9]{3}[A-Za-z][0-9]{4}',value)
+                  or re.fullmatch(r'[A-Za-z]{3,20}[-_][0-9]{3,30}',value)):
             continue
         if not PROBE_WORD.match(value):
             # Punctuation-leading values remain covered by their direct rules.
@@ -200,10 +204,9 @@ def index_values(values):
 def repeated_values(text, index):
     if not index:
         return
-    for start in range(len(text)-2):
-        width = 3 if re.fullmatch(r'[가-힣]',text[start]) else 8
-        if not (choices := index.get(text[start:start+width])):
-            continue
+    for start in range(len(text)-1):
+        widths = (2,3) if re.fullmatch(r'[가-힣]',text[start]) else (8,)
+        choices = (v for width in widths for v in index.get(text[start:start+width],()))
         for value in choices:
             if not text.startswith(value,start):
                 continue
@@ -211,6 +214,8 @@ def repeated_values(text, index):
             before = text[start-1] if start else ''
             after = text[end] if end < len(text) else ''
             if re.fullmatch(r'[가-힣]+',value):
+                if len(value)==2 and not re.match(r'[ \t]+고객(?:님)?(?=$|[^가-힣]|(?:은|는|이|가|과|도|께|를|을|에게)(?=$|[^가-힣]))',text[end:]):
+                    continue
                 if re.fullmatch(r'[가-힣]',before):
                     continue
                 if re.fullmatch(r'[가-힣]',after) and not NAME_TAIL.match(text,end):
@@ -226,7 +231,31 @@ def is_plain_amount(value):
     raw = str(value).strip()
     return bool(AMOUNT_FIELD.fullmatch(raw) and not local_candidates(raw))
 
-def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_index=None, mask_amounts=False):
+_GENERAL_PRODUCTS = frozenset(('예금','정기예금','적금','정기적금','보통예금',
+                              '주택담보대출','신용대출','전세자금대출','체크카드'))
+
+
+def known_note_metadata(key, value):
+    """Only narrow, typed generic fields; free-text values remain protected."""
+    label = normalize(key)
+    v = value.strip()
+    if label in ('상품','상품유형','상품종류'):
+        return v in _GENERAL_PRODUCTS
+    if label in ('금리','적용금리','이율'):
+        return re.fullmatch(r'(?:연[ \t]*)?(?:100|[0-9]{1,2})(?:\.[0-9]{1,3})?[ \t]*%',v) is not None
+    if label in ('상담일시','상담일자','상담일','상담시간'):
+        m = re.fullmatch(r'([0-9]{4})[-.]([0-9]{2})[-.]([0-9]{2})(?:[ T](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)?',v)
+        if m:
+            try:
+                date(*map(int,m.groups()))
+            except ValueError:
+                return False
+            return True
+        return label == '상담시간' and re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',v) is not None
+    return False
+
+
+def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_index=None, mask_amounts=False, review_note_spans=False):
     if address_policy not in ADDRESS_POLICIES:
         raise ValueError('unsupported address policy')
     fields = list(NOTE_FIELD.finditer(s))
@@ -272,6 +301,9 @@ def offsets_plain(s, extra, address_policy='mask', *, prompt=False, workbook_ind
             continue
         elif DOCUMENT_ID.fullmatch(line[0]):
             # Preserve a clear document ID as labelled; free text/other sensitive values still win below.
+            continue
+        elif known_note_metadata(key,value) or (review_note_spans and field(key)=='FREE_TEXT'):
+            # All retained text still goes through the independent scan.
             continue
         elif field(key)=='FINANCIAL' and not mask_amounts and is_plain_amount(value):
             continue
@@ -422,7 +454,7 @@ def merged_hits(hits):
         else:cooked.append((a,b,quote))
     return cooked
 
-def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,terms=None,mask_amounts=False):
+def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,terms=None,mask_amounts=False,review_note_spans=False):
     if terms is not None and not prompt:
         raise ValueError('term list is supported by prompt mode only')
     if prompt and (suffix != '.txt' or address_policy != 'mask'):
@@ -442,7 +474,7 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
         if suffix in ('.md','.markdown') and re.search(r'(?m)^(?:\s*\||[ :|-]*---[ :|-]*\|)',s):
             raise ValueError('Markdown table is not a reversible plain note')
         if bom and extra:raise ValueError('external spans require UTF-8 without BOM')
-        hits=offsets_plain(s,extra,address_policy,prompt=prompt,mask_amounts=mask_amounts)
+        hits=offsets_plain(s,extra,address_policy,prompt=prompt,mask_amounts=mask_amounts,review_note_spans=review_note_spans)
         if terms is not None:
             hits.extend(supplied_terms(s,terms))
     else:raise ValueError('unsupported default reversible format')
@@ -470,7 +502,7 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
     return masked,{'format':RECEIPT,'job':job,'suffix':suffix,'masked_sha256':digest(masked),
                    'original_sha256':digest(raw),'slots':m}
 
-def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False):
+def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_spans=False):
     from reversible_xlsx import project_xlsx
     job = secrets.token_hex(16)
     slots = []
@@ -494,15 +526,17 @@ def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False):
     def cell(text):
         parts = []
         pos = 0
-        for a, b, _ in merged_hits(offsets_plain(text, None, workbook_index=workbook_index,mask_amounts=mask_amounts)):
+        for a, b, _ in merged_hits(offsets_plain(text, None, workbook_index=workbook_index,mask_amounts=mask_amounts,review_note_spans=review_note_spans)):
             parts.extend((text[pos:a], token(text[a:b])))
             pos = b
         result = ''.join(parts) + text[pos:]
         if stats is not None:
             stats['residual_number_runs'] += residual_number_runs(result)
+            stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(result)
         return result
 
-    masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect, keep_amount=None if mask_amounts else is_plain_amount)
+    masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect, keep_amount=None if mask_amounts else is_plain_amount,
+                          selective_notes=review_note_spans)
     if not slots:
         raise ValueError('no workbook candidates; human review required')
     return masked, {'format': XLSX_RECEIPT, 'job': job, 'suffix': '.xlsx',
@@ -566,10 +600,12 @@ def default_vault(directory):
     return private_vault(vault,directory)
 
 
-def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None,mask_amounts=False,legacy_private_pair=False):
+def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None,mask_amounts=False,legacy_private_pair=False,review_note_spans=False):
     ext=path.suffix.lower()
     if prompt and (ext != '.txt' or address_policy != 'mask'):
         raise ValueError('unsupported prompt format or policy')
+    if review_note_spans and ext not in {'.txt','.xlsx'}:
+        raise ValueError('selective note review supports TXT and XLSX only')
     if ext not in SUFFIXES | {'.xlsx'}:raise ValueError('unsupported reversible format')
     if address_policy != 'mask' and ext != '.txt':raise ValueError('address exceptions are TXT-only')
     if WINDOWS:
@@ -585,16 +621,17 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
     if source_sha256 is not None and (not HEX.fullmatch(source_sha256) or digest(raw)!=source_sha256):
         raise ValueError('changed staged source')
     pub=recipient(read_regular(config()/'recipient.agepub',4096))
-    stats = {'residual_number_runs': 0}
+    stats = {'residual_number_runs': 0, 'customer_name_review_candidates': 0}
     if ext == '.xlsx':
         if context:raise ValueError('context spans unsupported for workbook')
-        masked,receipt=make_xlsx_mask(raw,layout,stats=stats,mask_amounts=mask_amounts)
+        masked,receipt=make_xlsx_mask(raw,layout,stats=stats,mask_amounts=mask_amounts,review_note_spans=review_note_spans)
     else:
         extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
         terms=read_regular(term_file,32_768).decode('utf-8-sig') if term_file else None
         masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
-                                 address_policy=address_policy,prompt=prompt,terms=terms,mask_amounts=mask_amounts)
+                                 address_policy=address_policy,prompt=prompt,terms=terms,mask_amounts=mask_amounts,review_note_spans=review_note_spans)
         stats['residual_number_runs'] = residual_number_runs(masked.decode('utf-8'))
+        stats['customer_name_review_candidates'] = count_uncertain_customer_names(masked.decode('utf-8'))
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
@@ -617,6 +654,8 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
     result = {'state':('REVIEW_REQUIRED' if address_policy=='mask' else 'LOCAL_ONLY'),'mapping':map_name,'mapping_location':('PRIVATE_VAULT' if vault is not None else 'PREVIEW_DIRECTORY'),'masked':'masked'+ext,'masked_spans':len(receipt['slots']), **stats}
     if prompt:
         result['prompt_preview'] = 'MANUAL_REVIEW_ONLY'
+    if review_note_spans:
+        result['note_policy'] = 'CANDIDATE_ONLY_MANUAL_REVIEW'
     if ext == '.xlsx':
         result['workbook_preview'] = 'VISIBLE_VALUES_ONLY'
     return result
@@ -790,6 +829,9 @@ def main():
             entry.add_argument('--approval-digest', required=True)
             entry.add_argument('--output',type=Path,required=True)
             entry.add_argument('--confirm-local-restore',action='store_true')
+    for parser in (m, mp):
+        parser.add_argument('--review-note-spans',action='store_true',
+                            help='TXT/XLSX only: mask recognized candidates in note fields instead of hiding the full note; manually review all retained text')
     a=p.parse_args()
     if not WINDOWS:
         os.umask(0o077)
@@ -797,9 +839,9 @@ def main():
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup()
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256,
-                                    vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,legacy_private_pair=a.legacy_private_pair)
+                                    vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,legacy_private_pair=a.legacy_private_pair,review_note_spans=a.review_note_spans)
         elif a.cmd=='mask-prompt':ans=mask(a.source,a.output_dir,'auto',a.local_context_spans,prompt=True,
-                                                term_file=a.local_sensitive_terms,vault_dir=a.vault_dir,mask_amounts=a.mask_amounts)
+                                                term_file=a.local_sensitive_terms,vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,review_note_spans=a.review_note_spans)
         elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
         elif a.cmd=='prepare-result-xlsx':
@@ -829,6 +871,7 @@ def main():
             detail = 'E04: this input is not valid UTF-8; check the format and protection.'
         else:
             detail = {
+                'selective note review supports TXT and XLSX only':'E03: selective note review requires TXT or XLSX.',
                 'unsupported reversible format':'E03: this file format is not supported.',
                 'no verified candidates, or too many':'E06: no verified candidates or candidate limit reached; review locally.',
                 'no workbook candidates; human review required':'E06: no verified candidates; review locally.',

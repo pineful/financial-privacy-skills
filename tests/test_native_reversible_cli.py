@@ -257,6 +257,25 @@ class NativeCLI(unittest.TestCase):
             self.call('restore',masked,receipt,'--output',restored,'--confirm-local-restore')
             self.assertEqual(restored.read_bytes(),raw)
 
+    def test_selective_note_round_trip_and_ambiguous_count(self):
+        source=self.p/'consultation.txt'
+        raw=('구매 고객님 문의를 접수했다.\n상품: 정기예금\n'
+             '상담메모: 일반 안내 후 010-3333-4444 연락.').encode()
+        source.write_bytes(raw)
+        job=self.p/'selective-note'
+        report=self.call('mask',source,'--output-dir',job,'--review-note-spans')
+        self.assertEqual(report['state'],'REVIEW_REQUIRED')
+        self.assertEqual(report['note_policy'],'CANDIDATE_ONLY_MANUAL_REVIEW')
+        self.assertGreater(report['customer_name_review_candidates'],0)
+        preview=job/'masked.txt'
+        self.assertIn('일반 안내'.encode(),preview.read_bytes())
+        self.assertIn('구매 고객님'.encode(),preview.read_bytes())
+        self.assertNotIn(b'010-3333-4444',preview.read_bytes())
+        mapping=self.mapping(report,job)
+        exact=self.p/'consultation-restore.txt'
+        self.call('restore',preview,mapping,'--output',exact,'--confirm-local-restore')
+        self.assertEqual(exact.read_bytes(),raw)
+
     def test_preview_and_vault_must_not_overlap(self):
         source=self.p/'overlap.txt'
         source.write_text('고객번호: EX-0042',encoding='utf-8')

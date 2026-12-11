@@ -302,6 +302,10 @@ ACTIVE_CONTENT = re.compile(
     re.IGNORECASE,
 )
 
+# A standalone versioned relative work path without URI delimiters; it
+# cannot carry a restoration token, an encoded path, or link markup.
+VERSIONED_PATH = re.compile(r'(?<!\S)[a-z][a-z0-9-]{0,63}\.v[0-9]{1,6}/[a-z0-9-]{1,64}(?:/[a-z0-9-]{1,64}){0,7}(?!\S)', re.ASCII)
+
 class UnsafeResultText(ValueError):
     """Diagnose blocked content without reporting any URL, token or value."""
 
@@ -310,6 +314,8 @@ def check_plain_result(text):
     from urllib.parse import unquote
     normal = unicodedata.normalize('NFKC', unescape(text))
     normal = unquote(normal)
+    # Whitelist raw ASCII only. Normalized/encoded forms still face the guard.
+    normal = VERSIONED_PATH.sub(' ',normal) if text==normal else normal
     if ACTIVE_CONTENT.search(normal):
         raise UnsafeResultText('restricted edited result text')
 
