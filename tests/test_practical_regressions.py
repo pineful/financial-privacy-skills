@@ -23,3 +23,33 @@ class ResidualTest(unittest.TestCase):
     def test_ordinary_context_unmodified_by_new_review_heuristics(self):
         text = '상담 고객 / 해당 고객 / 공지 제13호 / 일반 123-4567 / 초안'
         self.assertEqual(local_candidates(text),[])
+
+    def test_money_and_account_overlap_is_not_an_address(self):
+        for source, account, amount in [
+            ('계좌 000-00-200001로 12,340,000원', '000-00-200001', '12,340,000'),
+            ('계좌번호: 000-00-200001로 12,340,000원', '000-00-200001', '12,340,000'),
+            ('000-0000-200001로 1억 2,340만 원', '000-0000-200001', '1억 2,340만'),
+            ('0000‑000‑200001로 45000 KRW', '0000‑000‑200001', '45000'),
+        ]:
+            with self.subTest(source=source):
+                spans = local_candidates(source)
+                self.assertEqual({source[a:b] for a,b,k in spans if k == 'ACCOUNT_CANDIDATE'}, {account})
+                self.assertEqual({source[a:b].strip() for a,b,k in spans if k == 'FINANCIAL_AMOUNT'}, {amount})
+                self.assertNotIn('ADDRESS_CANDIDATE', {k for _,_,k in spans})
+                preview, _ = redact(source, spans)
+                self.assertNotIn(account.split('-')[0] if '-' in account else account, preview)
+                self.assertNotIn(amount, preview)
+
+    def test_genuine_numeric_road_survives_overlap_fix(self):
+        source = '배송지: 1100로 12 101동 501호'
+        preview, counts = redact(source, local_candidates(source))
+        self.assertEqual(counts, {'ADDRESS_CANDIDATE': 2})
+        self.assertNotIn('1100로 12', preview)
+        self.assertNotIn('101동 501호', preview)
+
+    def test_context_name_and_two_card_shapes(self):
+        source = '김하늘이 송금했다. 결제에 0000-1111-2222-3333 사용. 카드번호 0000111122223333.'
+        preview, counts = redact(source, local_candidates(source))
+        for value in ('김하늘', '0000-1111-2222-3333', '0000111122223333'):
+            self.assertNotIn(value, preview)
+        self.assertEqual(counts['CARD_CANDIDATE'], 2)
