@@ -259,17 +259,18 @@ class NativeCLI(unittest.TestCase):
 
     def test_selective_note_round_trip_and_ambiguous_count(self):
         source=self.p/'consultation.txt'
-        raw=('두 글자 이름 예시인 윤호 고객님이 연락했다. 구매 고객님 문의를 접수했다.\n상품: 정기예금\n'
+        raw=('윤호 씨에게 안내했다. 윤호 고객님이 연락했다. 구매 고객님과 자산 고객 문의를 접수했다.\n상품: 정기예금\n'
              '상담메모: 일반 안내 후 010-3333-4444 연락. 시험 번호 000101.3000000 확인.').encode()
         source.write_bytes(raw)
         job=self.p/'selective-note'
         report=self.call('mask',source,'--output-dir',job,'--review-note-spans')
-        self.assertEqual(report['state'],'REVIEW_REQUIRED')
+        self.assertEqual(report['state'],'LOCAL_ONLY')
         self.assertEqual(report['note_policy'],'CANDIDATE_ONLY_MANUAL_REVIEW')
         self.assertGreater(report['customer_name_review_candidates'],0)
         preview=job/'masked.txt'
         self.assertIn('일반 안내'.encode(),preview.read_bytes())
         self.assertIn('구매 고객님'.encode(),preview.read_bytes())
+        self.assertIn('자산 고객'.encode(),preview.read_bytes())
         self.assertNotIn(b'010-3333-4444',preview.read_bytes())
         self.assertNotIn(b'000101.3000000',preview.read_bytes())
         self.assertNotIn('윤호'.encode(),preview.read_bytes())
@@ -277,6 +278,13 @@ class NativeCLI(unittest.TestCase):
         exact=self.p/'consultation-restore.txt'
         self.call('restore',preview,mapping,'--output',exact,'--confirm-local-restore')
         self.assertEqual(exact.read_bytes(),raw)
+
+    def test_ambiguous_short_customer_alone_is_held_without_an_output(self):
+        source=self.p/'short-customer.txt'
+        source.write_text('가온 고객님 연락. 무역 고객 안내.',encoding='utf-8')
+        out=self.p/'ambiguous-hold'
+        self.call('mask-prompt',source,'--output-dir',out,ok=False,error='E20')
+        self.assertFalse(out.exists())
 
     def test_preview_and_vault_must_not_overlap(self):
         source=self.p/'overlap.txt'

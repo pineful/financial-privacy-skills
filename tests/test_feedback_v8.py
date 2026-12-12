@@ -27,8 +27,8 @@ class FeedbackV8(unittest.TestCase):
 
     def test_explicit_or_ambiguous_person_is_preserved_as_sensitive(self):
         for phrase,value in (
-            ('고객명: 예금','예금'), ('성명: 학생','학생'), ('예린 고객','예린'),
-            ('단비 고객에게서 연락','단비'), ('하람 고객님께서 참석','하람'),
+            ('고객명: 예금','예금'), ('성명: 학생','학생'), ('예린 씨','예린'),
+            ('단비 씨에게서 연락','단비'), ('하람 님께서 참석','하람'),
             ('김초원 과장님이며','김초원'), ('Mrs. Grace Han','Grace Han'),
             ('Mr. Jordan Ellis emailed','Jordan Ellis'),
             ('Noah Lee emailed','Noah Lee'), ('Olivia Choi asked','Olivia Choi'),
@@ -38,6 +38,12 @@ class FeedbackV8(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(value,self.exact(phrase))
         self.assertEqual(count_uncertain_customer_names('예린 고객에게 연락'),1)
+        for label in ('예린','자산','수출','무역','의료','교사','전세','담보','급여','환전'):
+            for end in ('고객','고객님께서 안내를 받았습니다'):
+                text=f'{label} {end}'
+                with self.subTest(text=text):
+                    self.assertEqual(self.exact(text),set())
+                    self.assertEqual(count_uncertain_customer_names(text),1)
 
     def test_copula_and_id_components_do_not_reclassify_lookalikes(self):
         for number, ending in (('3동 402호','이고'),('17동 803호','이며'),
@@ -63,7 +69,7 @@ class FeedbackV8(unittest.TestCase):
 
     def test_positive_negative_pairs_survive_txt_and_xlsx_round_trip(self):
         from openpyxl import Workbook, load_workbook
-        note='정기예금 고객님께 같은 안내. 예린 고객과 932동88호이며 Mrs. Grace Han에게 문의.'
+        note='정기예금 고객님께 같은 안내. 예린 씨와 932동88호이며 Mrs. Grace Han에게 문의.'
         names=('예린','932동88호','Grace Han')
         raw=f'상품: 연금저축\n상품유형: 외화예금\n상담메모: {note}\n'.encode()
         masked,receipt=make_mask(raw,'.txt','auto',review_note_spans=True)

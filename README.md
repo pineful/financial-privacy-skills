@@ -12,6 +12,8 @@ AUDIT_DIR는 승인된 비동기화 로컬 폴더의 새 절대경로입니다. 
 python scripts/privacy.py setup-local-keys --encrypt-identity
 python scripts/privacy.py setup-local-audit AUDIT_DIR
 python scripts/privacy.py mask INPUT --output-dir REVIEW_DIR
+# 편집 결과만 복원할 엑셀: 원본 통합문서를 복원표에 넣지 않음
+python scripts/privacy.py mask INPUT.xlsx --output-dir XLSX_REVIEW_DIR --xlsx-result-only
 python scripts/privacy.py mask-prompt PROMPT.txt --output-dir PROMPT_REVIEW_DIR
 python scripts/privacy.py check-pair MASKED MAPPING
 python scripts/privacy.py restore MASKED MAPPING --output OUTPUT --confirm-local-restore --restore-audit-dir AUDIT_DIR

@@ -88,24 +88,31 @@ ID_LABEL=r'(?:주민|외국인)(?:[ \t]*등록)?[ \t]*번호'
 KOREAN_ID_LABELED=re.compile(
     r'(?<![\w])'+ID_LABEL+r'[ \t]*[:：=]?[ \t]*'
     r'(?P<value>[0-9]{6}(?:[ \t]*'+ID_SEPARATOR+r'[ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
-# A component is meaningful only under an explicit ID label, or as the
-# opposite component immediately following a valid component of that label.
+# Parse two semantic fields in a bounded, explicitly labelled record, not
+# arbitrary 6/7 digit sequences. Join only when the next field starts right
+# after punctuation/space, optionally one line break; no prose is skipped.
+ID_TOPIC=r'(?:은|는|이|가)?'
+ID_FIELD_SEP=r'(?:[ \t]*[:：=][ \t]*|[ \t]+)'
 ID_COMPONENT_VALUE=(
-    r'(?:(?:앞[ \t]*(?:6[ \t]*)?자리)(?:[ \t]*[:：=][ \t]*|[ \t]+)(?P<front>[0-9]{6})'
-    r'|(?:(?:뒤|뒷)[ \t]*(?:7[ \t]*)?자리)(?:[ \t]*[:：=][ \t]*|[ \t]+)(?P<back>[0-9*xX●•]{7}))'
-    + ATTACHED_END)
-KOREAN_ID_COMPONENT=re.compile(r'(?<![\w])'+ID_LABEL+GAP+ID_COMPONENT_VALUE)
+    r'(?:(?:앞(?:[ \t]*(?:6[ \t]*)?자리)?)'+ID_TOPIC+ID_FIELD_SEP+r'(?P<front>[0-9]{6})'
+    r'|(?:(?:뒤|뒷)(?:[ \t]*(?:7[ \t]*)?자리)?)'
+    +ID_TOPIC+ID_FIELD_SEP+r'(?P<back>[0-9*xX●•]{7}))'+ATTACHED_END)
+KOREAN_ID_COMPONENT=re.compile(
+    r'(?<![\w])'+ID_LABEL+ID_TOPIC+r'(?:[ \t]*[:：=][ \t]*(?:\r?\n[ \t]*)?|[ \t]*)[(（]?[ \t]*'+ID_COMPONENT_VALUE)
 ID_COMPONENT_NEXT=re.compile(ID_COMPONENT_VALUE)
-ID_COMPONENT_JOIN=re.compile(r'(?:[ \t]*[,，、/·][ \t]*|[ \t]+(?:및|그리고)[ \t]+|[ \t]+)')
+ID_COMPONENT_JOIN=re.compile(
+    rf'(?:{COPULA}{TOKEN_END})?[ \t]*(?:[,，、/·.。;；][ \t]*)?'
+    r'(?:\r?\n[ \t]*(?:[-•][ \t]+)?)?(?:(?:및|그리고)[ \t]+)?')
 
 
 def id_component_spans(text):
     for first in KOREAN_ID_COMPONENT.finditer(text):
         part = first.lastgroup
         yield first.span(part)
-        # Never extend the label across a line, sentence, or intervening words.
         join = ID_COMPONENT_JOIN.match(text, first.end())
-        second = ID_COMPONENT_NEXT.match(text, join.end()) if join else None
+        if join.end() == first.end():
+            continue
+        second = ID_COMPONENT_NEXT.match(text, join.end())
         if second and second.lastgroup != part:
             yield second.span(second.lastgroup)
 
@@ -120,11 +127,11 @@ MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
 GROUPED_ID = re.compile(r'(?<![0-9])[0-9]{2,6}(?:[ \t]*'+DASH+r'[ \t]*[0-9]{2,8}){2,4}(?![0-9]|[ \t]*'+DASH+r'[ \t]*[0-9])')
 CARD_DIGITS = re.compile(r'(?<![0-9])[0-9]{13,19}(?![0-9])')
 INTL_MOBILE = re.compile(r'(?<![0-9])\+82[ \t.\-]*(?:\(0\)[ \t.\-]*)?1[016789][ \t.\-]*[0-9]{3,4}[ \t.\-]*[0-9]{4}(?![0-9])')
-# Full Korean names retain the surname-based rule. A short (two-syllable)
-# name without a known surname needs a separated customer honorific and is
-# flagged as ambiguous for local review.
+# Full names retain the surname-based rule. A separated personal honorific
+# can identify a two-syllable name without a recognized surname. A customer
+# role alone is weaker evidence and is reported without automatic masking.
 PERSON_HONOR = re.compile(
-    r'(?<![\w])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?|[가-힣]{2}(?=[ \t]+고객))'
+    r'(?<![\w])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?|[가-힣]{2}(?=[ \t]+(?:고객|씨|님)))'
     r'(?P<gap>[ \t]*)(?P<honor>고객(?:님)?|씨|님|\([0-9]{1,3}세\))'+ATTACHED_END)
 def customer_category(match):
     return match['honor'].startswith('고객') and match['name'] in CUSTOMER_CATEGORIES
@@ -135,8 +142,13 @@ def uncertain_customer_name(match):
             and match['name'] not in NOT_PERSON and not customer_category(match))
 
 
+def uncertain_customer_name_spans(text):
+    return tuple(m.span('name') for m in PERSON_HONOR.finditer(text)
+                 if uncertain_customer_name(m))
+
+
 def count_uncertain_customer_names(text):
-    return sum(uncertain_customer_name(m) for m in PERSON_HONOR.finditer(text))
+    return len(uncertain_customer_name_spans(text))
 
 
 FULL_TITLE = re.compile(
@@ -257,8 +269,8 @@ def local_candidates(text, *, mask_amounts=False):
     for m in PERSON_SUBJECT.finditer(text):
         if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
     for m in PERSON_HONOR.finditer(text):
-        if m['name'] not in NOT_PERSON and not customer_category(m):
-            add(m,'AMBIGUOUS_PERSON_CANDIDATE' if uncertain_customer_name(m) else 'PERSON_CONTEXT','name')
+        if m['name'] not in NOT_PERSON and not customer_category(m) and not uncertain_customer_name(m):
+            add(m,'PERSON_CONTEXT','name')
     for m in INTL_MOBILE.finditer(text):add(m,'PHONE')
     for m in PASSPORT.finditer(text):add(m,'GOVERNMENT_ID_CANDIDATE','value')
     for m in PHONE.finditer(text):add(m,'PHONE')
@@ -451,10 +463,12 @@ def main():
         if a.local_context_spans: hits+=imported_candidates(text,json.loads(bounded_bytes(a.local_context_spans)))
         rendered,counts=redact(text,hits)
         # Zero hits still require manual review: make no share-looking copy.
+        uncertain=count_uncertain_customer_names(rendered)
         if a.preview and counts:
             if a.preview.suffix.lower()!='.txt' or a.preview.resolve()==a.source.resolve():raise ValueError('new local text file required')
             with a.preview.open('xb') as z:z.write(rendered.encode('utf-8'))
-        print(json.dumps({'state':'REVIEW_REQUIRED' if counts else 'NO_CANDIDATES_REVIEW_REQUIRED','counts':counts,'network_guard':guard}))
+        print(json.dumps({'state':'LOCAL_ONLY' if uncertain else 'REVIEW_REQUIRED' if counts else 'NO_CANDIDATES_REVIEW_REQUIRED',
+                          'counts':counts,'customer_name_review_candidates':uncertain,'network_guard':guard}))
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify the local source or candidate file.',file=sys.stderr)
         return 2

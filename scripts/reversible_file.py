@@ -494,6 +494,8 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
             hits.extend(supplied_terms(s,terms))
     else:raise ValueError('unsupported default reversible format')
     hits=merged_hits([(a+bom,b+bom,q) for a,b,q in hits])
+    if not hits and suffix in {'.txt','.md','.markdown'} and count_uncertain_customer_names(s):
+        raise ValueError('ambiguous short customer labels')
     if not hits or len(hits)>MAX_SLOTS:
         raise ValueError('no verified candidates, or too many')
     for _ in range(8):
@@ -547,12 +549,14 @@ def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_s
         result = ''.join(parts) + text[pos:]
         if stats is not None:
             stats['residual_number_runs'] += residual_number_runs(result)
-            stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(text)
+            stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(result)
         return result
 
     masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect, keep_amount=None if mask_amounts else is_plain_amount,
                           selective_notes=review_note_spans)
     if not slots:
+        if stats and stats.get('customer_name_review_candidates'):
+            raise ValueError('ambiguous short customer labels')
         raise ValueError('no workbook candidates; human review required')
     receipt = {'format': XLSX_RESULT_RECEIPT if result_only else XLSX_RECEIPT,
                'job': job, 'suffix': '.xlsx', 'masked_sha256': digest(masked), 'slots': slots}
@@ -651,7 +655,7 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
         masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
                                  address_policy=address_policy,prompt=prompt,terms=terms,mask_amounts=mask_amounts,review_note_spans=review_note_spans)
         stats['residual_number_runs'] = residual_number_runs(masked.decode('utf-8'))
-        stats['customer_name_review_candidates'] = (count_uncertain_customer_names(raw.decode('utf-8')) if ext in {'.txt','.md','.markdown'} else 0)
+        stats['customer_name_review_candidates'] = (count_uncertain_customer_names(masked.decode('utf-8')) if ext in {'.txt','.md','.markdown'} else 0)
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
@@ -671,7 +675,7 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
             target.unlink(missing_ok=True)
         directory.rmdir()
         raise
-    result = {'state':('REVIEW_REQUIRED' if address_policy=='mask' else 'LOCAL_ONLY'),'mapping':map_name,'mapping_location':('PRIVATE_VAULT' if vault is not None else 'PREVIEW_DIRECTORY'),'masked':'masked'+ext,'masked_spans':len(receipt['slots']), **stats}
+    result = {'state':('LOCAL_ONLY' if stats['customer_name_review_candidates'] or address_policy!='mask' else 'REVIEW_REQUIRED'),'mapping':map_name,'mapping_location':('PRIVATE_VAULT' if vault is not None else 'PREVIEW_DIRECTORY'),'masked':'masked'+ext,'masked_spans':len(receipt['slots']), **stats}
     if prompt:
         result['prompt_preview'] = 'MANUAL_REVIEW_ONLY'
     if review_note_spans:
@@ -1034,6 +1038,7 @@ def main():
                 'result-only workbook mode requires XLSX':'E03: --xlsx-result-only requires XLSX.',
                 'result-only map cannot restore exact workbook':'E19: this mapping supports edited-result restore only; retain the original separately.',
                 'no verified candidates, or too many':'E06: no verified candidates or candidate limit reached; review locally.',
+                'ambiguous short customer labels':'E20: unresolved short customer labels; local review required, no copy created.',
                 'no workbook candidates; human review required':'E06: no verified candidates; review locally.',
                 'result changed since approval':'E07: the result or selected pairs changed since approval.',
                 'wrong or edited workbook pair':'E07: original masking and map do not match.',
@@ -1054,7 +1059,9 @@ def main():
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2
-    if ans.get('customer_name_review_candidates') or ans.get('residual_number_runs') or ans.get('note_policy'):
+    if ans.get('customer_name_review_candidates'):
+        print('LOCAL_ONLY: Unresolved short customer labels may be names. Confirm locally before any sharing.',file=sys.stderr)
+    if ans.get('residual_number_runs') or ans.get('note_policy'):
         print('REVIEW_REQUIRED: Confirm candidate masks and review all retained text before sharing.',file=sys.stderr)
     print(json.dumps({**ans,'network_guard':guard}))
     return 3 if ans['state'] == 'BLOCKED_INCOMPLETE_RESULT' else 0

@@ -43,7 +43,7 @@ class FeedbackV7(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.spans(text, 'PERSON_CONTEXT'), {name} if name else set())
         text = '예린 고객, 하람 고객님께서 확인'
-        self.assertEqual(self.spans(text, 'AMBIGUOUS_PERSON_CANDIDATE'), {'예린', '하람'})
+        self.assertFalse(self.spans(text, 'PERSON_CONTEXT'))
         self.assertEqual(count_uncertain_customer_names(text), 2)
         for ordinary in ('신규 고객', '연체 고객님에게', '신혼 고객에게만', 'Customer Service Center',
                          'Sales Team님께 전달', 'Emily Clark님들의', 'Blue Harbor라는 회사'):

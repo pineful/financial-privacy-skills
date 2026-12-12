@@ -44,3 +44,17 @@ python scripts/privacy.py restore-result EDITED.txt --pair MASKED.txt MAPPING.ag
 `REVIEWED_DIGEST`에는 계획과 편집 결과를 검토한 뒤 그 계획의 승인 해시를 넣습니다. 첫 명령은 최초 원본 바이트를 복원하고, 두 번째 복원 명령은 편집된 결과 안의 확인된 토큰만 되돌립니다. 암호문구 입력은 복원표를 여는 횟수에 따라 반복될 수 있습니다. Windows PowerShell에서 실제 암호문구 입력까지 포함한 합성 왕복이 해당 PC에서 통과하기 전에는 업무에 적용하지 마세요.
 
 기록은 **옵션을 붙인 복원 호출**에만 남습니다. UTC, 작업 종류, 랜덤 사건 ID, 단계만 기록하고 파일명·경로·원문·개인키·토큰을 남기지 않습니다. `started`를 기록하지 못하면 출력하지 않습니다. `started`만 남았거나 E16과 함께 출력이 이미 생겼다는 메시지가 나오면 해당 출력 여부와 종료 기록을 별도로 확인하세요. 명시 확인을 거친 복원은 대조표를 열기 전에 기록을 시작하므로, 암호문구가 틀리거나 복원 검증이 실패한 경우에도 같은 사건의 `failed`가 남습니다. 실패 사유나 암호문구는 기록하지 않습니다. 짝 검사·계획 전용 명령, 명시 확인 없는 호출, 감사 기록 시작 전 거부는 기록 대상이 아닙니다. 위변조 방지나 중앙 수집을 보장하지 않습니다. 기존 실행이나 다른 백엔드를 감시하지 않습니다. 기본 네트워크 차단 설정은 바뀌지 않습니다. [상세 복원 원리](reversible-files.ko.md) · [편집 결과 검토 절차](cloud-result-local-restore.ko.md).
+
+
+### 엑셀을 가공한 결과만 복원할 때
+
+처음부터 엑셀 원본 통합문서가 대응표에 포함되지 않도록 가리기 단계에서 다음 경로를 선택하세요. 이미 만들어진 대응표는 바뀌지 않습니다.
+
+```text
+python scripts/privacy.py mask INPUT.xlsx --output-dir REVIEW_DIR --xlsx-result-only
+python scripts/privacy.py check-pair MASKED.xlsx MAPPING.age
+python scripts/privacy.py plan-result EDITED.xlsx --pair MASKED.xlsx MAPPING.age
+python scripts/privacy.py restore-result EDITED.xlsx --pair MASKED.xlsx MAPPING.age --approval-digest REVIEWED_DIGEST --output NEW_RESULT.xlsx --confirm-local-restore --restore-audit-dir AUDIT_DIR
+```
+
+이 경로는 원본 파일을 재생성하지 않습니다. 편집 결과 속 확인된 토큰만 복원하고, 로컬 대응표에는 복원에 필요한 원래 값이 여전히 있으므로 암호화된 대응표와 키를 따로 보관하세요. 원본 바이트가 필요한 작업은 원본을 별도로 보존하세요. 기존 기본 설정(일치 사본에서 원본 전체 복원, 감사 명시 설정, 기존 키 관리)은 호환성 때문에 바꾸지 않았습니다.
