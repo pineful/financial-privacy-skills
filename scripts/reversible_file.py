@@ -21,6 +21,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
+from customer_label_review import CustomerLabelReview
 from ko_text_review import AMOUNT_FIELD, DOCUMENT_ID, GENERAL_PRODUCTS, count_uncertain_customer_names, local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
 from structured_review import field, normalize
@@ -34,6 +35,7 @@ RECEIPT = 'financial-privacy-map-v1'
 XLSX_RECEIPT = 'financial-privacy-xlsx-v1'
 XLSX_RESULT_RECEIPT = 'financial-privacy-xlsx-result-v1'
 MAX_WORKBOOK = 5_000_000
+CUSTOMER_REVIEW_FORMATS = {'.txt','.md','.markdown','.xlsx'}
 WINDOWS = sys.platform == 'win32'
 PLAIN_IDENTITY = 'identity.agekey'
 ENCRYPTED_IDENTITY = 'identity.agekey.age'
@@ -469,7 +471,7 @@ def merged_hits(hits):
         else:cooked.append((a,b,quote))
     return cooked
 
-def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,terms=None,mask_amounts=False,review_note_spans=False):
+def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,terms=None,mask_amounts=False,review_note_spans=False,customer_review=None):
     if terms is not None and not prompt:
         raise ValueError('term list is supported by prompt mode only')
     if prompt and (suffix != '.txt' or address_policy != 'mask'):
@@ -493,8 +495,15 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
         if terms is not None:
             hits.extend(supplied_terms(s,terms))
     else:raise ValueError('unsupported default reversible format')
+    if customer_review is not None:
+        hits = merged_hits(hits)
+        names = list(customer_review.spans(s, hits, 'text', offset=bom))
+        plan = customer_review.finish()
+        if customer_review.preview:
+            return plan
+        hits.extend(names)
     hits=merged_hits([(a+bom,b+bom,q) for a,b,q in hits])
-    if not hits and suffix in {'.txt','.md','.markdown'} and count_uncertain_customer_names(s):
+    if not hits and suffix in {'.txt','.md','.markdown'} and customer_review is None and count_uncertain_customer_names(s):
         raise ValueError('ambiguous short customer labels')
     if not hits or len(hits)>MAX_SLOTS:
         raise ValueError('no verified candidates, or too many')
@@ -519,7 +528,7 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
     return masked,{'format':RECEIPT,'job':job,'suffix':suffix,'masked_sha256':digest(masked),
                    'original_sha256':digest(raw),'slots':m}
 
-def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_spans=False, result_only=False):
+def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_spans=False, result_only=False, customer_review=None):
     from reversible_xlsx import project_xlsx
     job = secrets.token_hex(16)
     slots = []
@@ -540,20 +549,33 @@ def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_s
     def collect(values):
         workbook_index.update(index_values(values))
 
-    def cell(text):
+    def cell(text, location=None):
         parts = []
         pos = 0
-        for a, b, _ in merged_hits(offsets_plain(text, None, workbook_index=workbook_index,mask_amounts=mask_amounts,review_note_spans=review_note_spans)):
+        hits = merged_hits(offsets_plain(text, None, workbook_index=workbook_index,
+                                         mask_amounts=mask_amounts, review_note_spans=review_note_spans))
+        if customer_review is not None:
+            names = list(customer_review.spans(text, hits, 'xlsx:'+':'.join(map(str,location))))
+            if names:
+                hits = merged_hits(hits+names)
+            if customer_review.preview:
+                return ""
+        for a, b, _ in hits:
             parts.extend((text[pos:a], token(text[a:b])))
             pos = b
         result = ''.join(parts) + text[pos:]
         if stats is not None:
             stats['residual_number_runs'] += residual_number_runs(result)
-            stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(result)
+            if customer_review is None:
+                stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(result)
         return result
 
     masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect, keep_amount=None if mask_amounts else is_plain_amount,
-                          selective_notes=review_note_spans)
+                          selective_notes=review_note_spans, with_coordinates=customer_review is not None)
+    if customer_review is not None:
+        plan = customer_review.finish()
+        if customer_review.preview:
+            return plan
     if not slots:
         if stats and stats.get('customer_name_review_candidates'):
             raise ValueError('ambiguous short customer labels')
@@ -621,7 +643,8 @@ def default_vault(directory):
     return private_vault(vault,directory)
 
 
-def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None,mask_amounts=False,legacy_private_pair=False,review_note_spans=False,xlsx_result_only=False):
+def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None,mask_amounts=False,legacy_private_pair=False,review_note_spans=False,xlsx_result_only=False,
+         review_labels=False,review_digest=None,business_positions=(),name_positions=()):
     ext=path.suffix.lower()
     if prompt and (ext != '.txt' or address_policy != 'mask'):
         raise ValueError('unsupported prompt format or policy')
@@ -631,6 +654,35 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
         raise ValueError('selective note review supports TXT and XLSX only')
     if ext not in SUFFIXES | {'.xlsx'}:raise ValueError('unsupported reversible format')
     if address_policy != 'mask' and ext != '.txt':raise ValueError('address exceptions are TXT-only')
+    if ext not in CUSTOMER_REVIEW_FORMATS and (review_labels or review_digest is not None or business_positions or name_positions):
+        raise ValueError('unsupported customer label review format')
+    raw=read_regular(path,MAX_WORKBOOK if ext == '.xlsx' else MAX_SOURCE)
+    if source_sha256 is not None and (not HEX.fullmatch(source_sha256) or digest(raw)!=source_sha256):
+        raise ValueError('changed staged source')
+    if ext == '.xlsx' and context:
+        raise ValueError('context spans unsupported for workbook')
+    context_data=read_regular(context,MAX_SOURCE) if context else None
+    term_data=read_regular(term_file,32_768) if term_file else None
+    review = CustomerLabelReview(
+        raw,ext,[layout,address_policy,prompt,mask_amounts,review_note_spans,xlsx_result_only],
+        context_data,term_data,preview=review_labels,approval=review_digest,
+        business=business_positions,names=name_positions) if ext in CUSTOMER_REVIEW_FORMATS else None
+    stats = {'residual_number_runs': 0, 'customer_name_review_candidates': 0}
+    if ext == '.xlsx':
+        result=make_xlsx_mask(raw,layout,stats=stats,mask_amounts=mask_amounts,
+                              review_note_spans=review_note_spans,result_only=xlsx_result_only,
+                              customer_review=review)
+    else:
+        extra=json.loads(context_data) if context_data is not None else None
+        terms=term_data.decode('utf-8-sig') if term_data is not None else None
+        result=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
+                         address_policy=address_policy,prompt=prompt,terms=terms,mask_amounts=mask_amounts,
+                         review_note_spans=review_note_spans,customer_review=review)
+    if review_labels:
+        return result
+    masked,receipt=result
+    if ext != '.xlsx':
+        stats['residual_number_runs'] = residual_number_runs(masked.decode('utf-8'))
     if WINDOWS:
         from windows_local_security import require_local, restrict_private
         directory = require_local(directory)
@@ -640,22 +692,7 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
         require_private_directory(directory.parent.absolute())
     vault = (None if legacy_private_pair else default_vault(directory) if vault_dir is None
              else private_vault(vault_dir,directory))
-    raw=read_regular(path,MAX_WORKBOOK if ext == '.xlsx' else MAX_SOURCE)
-    if source_sha256 is not None and (not HEX.fullmatch(source_sha256) or digest(raw)!=source_sha256):
-        raise ValueError('changed staged source')
     pub=recipient(read_regular(config()/'recipient.agepub',4096))
-    stats = {'residual_number_runs': 0, 'customer_name_review_candidates': 0}
-    if ext == '.xlsx':
-        if context:raise ValueError('context spans unsupported for workbook')
-        masked,receipt=make_xlsx_mask(raw,layout,stats=stats,mask_amounts=mask_amounts,
-                                      review_note_spans=review_note_spans,result_only=xlsx_result_only)
-    else:
-        extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
-        terms=read_regular(term_file,32_768).decode('utf-8-sig') if term_file else None
-        masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
-                                 address_policy=address_policy,prompt=prompt,terms=terms,mask_amounts=mask_amounts,review_note_spans=review_note_spans)
-        stats['residual_number_runs'] = residual_number_runs(masked.decode('utf-8'))
-        stats['customer_name_review_candidates'] = (count_uncertain_customer_names(masked.decode('utf-8')) if ext in {'.txt','.md','.markdown'} else 0)
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
@@ -675,7 +712,7 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
             target.unlink(missing_ok=True)
         directory.rmdir()
         raise
-    result = {'state':('LOCAL_ONLY' if stats['customer_name_review_candidates'] or address_policy!='mask' else 'REVIEW_REQUIRED'),'mapping':map_name,'mapping_location':('PRIVATE_VAULT' if vault is not None else 'PREVIEW_DIRECTORY'),'masked':'masked'+ext,'masked_spans':len(receipt['slots']), **stats}
+    result = {'state':('LOCAL_ONLY' if address_policy!='mask' else 'REVIEW_REQUIRED'),'mapping':map_name,'mapping_location':('PRIVATE_VAULT' if vault is not None else 'PREVIEW_DIRECTORY'),'masked':'masked'+ext,'masked_spans':len(receipt['slots']), **stats}
     if prompt:
         result['prompt_preview'] = 'MANUAL_REVIEW_ONLY'
     if review_note_spans:
@@ -950,7 +987,19 @@ def main():
     mp.add_argument('--local-context-spans',type=Path)
     mp.add_argument('--vault-dir',type=Path,help='Absolute existing private nonsynced directory for the encrypted mapping')
     mp.add_argument('--local-sensitive-terms',type=Path,help='Exact private aliases, one per line; stays local')
+    ml=modes.add_parser('review-customer-labels')
+    ml.add_argument('source',type=Path)
+    ml.add_argument('--prompt',action='store_true',help='Review options for mask-prompt')
+    ml.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
+    ml.add_argument('--address-policy',choices=ADDRESS_POLICIES,default='mask')
+    ml.add_argument('--local-context-spans',type=Path)
+    ml.add_argument('--local-sensitive-terms',type=Path)
+    ml.add_argument('--xlsx-result-only',action='store_true')
     for mode in (m,mp):
+        mode.add_argument('--customer-review-digest',help='Exact digest from local customer label review')
+        mode.add_argument('--confirm-business-at',action='append',default=[],metavar='POSITION')
+        mode.add_argument('--mask-name-at',action='append',default=[],metavar='POSITION')
+    for mode in (m,mp,ml):
         mode.add_argument('--mask-amounts',action='store_true',help='Also mask financial amounts')
     m.add_argument('--xlsx-result-only',action='store_true',
                    help='XLSX only: omit the original workbook; restore edited results only')
@@ -975,7 +1024,7 @@ def main():
             entry.add_argument('--output',type=Path,required=True)
             entry.add_argument('--confirm-local-restore',action='store_true')
             entry.add_argument('--restore-audit-dir',type=Path,help='Existing separate owner-only directory for local audit records')
-    for parser in (m, mp):
+    for parser in (m, mp, ml):
         parser.add_argument('--review-note-spans',action='store_true',
                             help='TXT/XLSX only: mask recognized candidates in note fields instead of hiding the full note; manually review all retained text')
     a=p.parse_args()
@@ -985,11 +1034,21 @@ def main():
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
         if a.cmd=='setup-local-keys':ans=setup(encrypt_identity=a.encrypt_identity)
         elif a.cmd=='setup-local-audit':ans=setup_audit_directory(a.directory)
+        elif a.cmd=='review-customer-labels':
+            if a.prompt and a.layout!='auto':
+                raise ValueError('unsupported customer label review format')
+            ans=mask(a.source,None,a.layout,a.local_context_spans,a.address_policy,
+                     prompt=a.prompt,term_file=a.local_sensitive_terms,mask_amounts=a.mask_amounts,
+                     review_note_spans=a.review_note_spans,xlsx_result_only=a.xlsx_result_only,review_labels=True)
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256,
                                     vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,legacy_private_pair=a.legacy_private_pair,
-                                    review_note_spans=a.review_note_spans,xlsx_result_only=a.xlsx_result_only)
+                                    review_note_spans=a.review_note_spans,xlsx_result_only=a.xlsx_result_only,
+                                    review_digest=a.customer_review_digest,business_positions=a.confirm_business_at,
+                                    name_positions=a.mask_name_at)
         elif a.cmd=='mask-prompt':ans=mask(a.source,a.output_dir,'auto',a.local_context_spans,prompt=True,
-                                                term_file=a.local_sensitive_terms,vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,review_note_spans=a.review_note_spans)
+                                                term_file=a.local_sensitive_terms,vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,review_note_spans=a.review_note_spans,
+                                                review_digest=a.customer_review_digest,business_positions=a.confirm_business_at,
+                                                name_positions=a.mask_name_at)
         elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
         elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore,audit_dir=a.restore_audit_dir)
         elif a.cmd=='prepare-result-xlsx':
@@ -1038,7 +1097,9 @@ def main():
                 'result-only workbook mode requires XLSX':'E03: --xlsx-result-only requires XLSX.',
                 'result-only map cannot restore exact workbook':'E19: this mapping supports edited-result restore only; retain the original separately.',
                 'no verified candidates, or too many':'E06: no verified candidates or candidate limit reached; review locally.',
-                'ambiguous short customer labels':'E20: unresolved short customer labels; local review required, no copy created.',
+                'ambiguous short customer labels':'E20: unresolved short customer labels; run review-customer-labels locally. No copy or mapping created.',
+                'invalid customer label review':'E21: review digest or decisions do not match every current position. No copy or mapping created.',
+                'unsupported customer label review format':'E03: customer label review requires TXT, Markdown, or XLSX.',
                 'no workbook candidates; human review required':'E06: no verified candidates; review locally.',
                 'result changed since approval':'E07: the result or selected pairs changed since approval.',
                 'wrong or edited workbook pair':'E07: original masking and map do not match.',
@@ -1059,8 +1120,6 @@ def main():
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2
-    if ans.get('customer_name_review_candidates'):
-        print('LOCAL_ONLY: Unresolved short customer labels may be names. Confirm locally before any sharing.',file=sys.stderr)
     if ans.get('residual_number_runs') or ans.get('note_policy'):
         print('REVIEW_REQUIRED: Confirm candidate masks and review all retained text before sharing.',file=sys.stderr)
     print(json.dumps({**ans,'network_guard':guard}))

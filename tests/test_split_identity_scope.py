@@ -1,5 +1,6 @@
 """Regression: never release the other half of a locally labelled ID."""
 import io
+from itertools import product
 from pathlib import Path
 import sys
 import unittest
@@ -63,6 +64,54 @@ class SplitIdentityScope(unittest.TestCase):
                 self.assertNotIn(b'000101',masked)
                 self.assertNotIn(b'3******',masked)
                 self.assertEqual(restore_bytes(masked,mapping),raw)
+
+    def test_generated_split_fields_preserve_other_text_and_restore(self):
+        # Deliberately impossible dates and artificial suffixes; a labelled
+        # component counts as sensitive without confirming the owner's number.
+        headers = ('외국인등록번호=', '주민: ', '주민 등록 번호\r\n1. ')
+        fields = (('앞 번호는 ', '뒤 번호는 '), ('앞여섯자리=', '뒷일곱자리='),
+                  ('앞자리가: ', '뒤 7자리: '))
+        separators = (' ｜ ', ' (검증 완료) — 이어서 ', '\r\n2. ', ']; [')
+        for i, (header, (front_label, back_label), separator, reverse) in enumerate(
+                product(headers, fields, separators, (False, True))):
+            front, back = f'9913{i:02}', f'7{i:06}'
+            parts = [(front_label, front), (back_label, back)]
+            if reverse:
+                parts.reverse()
+            if separator == ']; [':
+                prefix, tail = '[', ']'
+            else:
+                prefix, tail = '', ''
+            phrase = header + prefix + separator.join(k+v for k,v in parts) + tail
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.terms(phrase), {front, back})
+                masked, mapping = make_mask(phrase.encode(), '.txt', 'auto', review_note_spans=True)
+                self.assertNotIn(front.encode(), masked)
+                self.assertNotIn(back.encode(), masked)
+                self.assertEqual(restore_bytes(masked, mapping), phrase.encode())
+
+    def test_generated_isolated_components_and_scope_counterexamples(self):
+        front, back = '991350', '7000042'
+        self.assertEqual(self.terms('주민등록번호: 앞여섯자리=' + front), {front})
+        self.assertEqual(self.terms('외국인번호: 뒤일곱자리=' + back), {back})
+        self.assertEqual(self.terms('주민번호 뒷자리 9000042'), {'9000042'})
+        for boundary in (' (다른 계좌) | ', ' / 보험 ', '\r\n\r\n* ',
+                         ' | 송장 번호: ', ' 맞춰 입력한 뒤 ', ' 7000000 / '):
+            phrase = '주민번호 앞자리 '+front+boundary+'뒷자리 '+back
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.terms(phrase), {front})
+        for bad in (
+            '주민센터 앞번호 '+front+' / 뒤번호 '+back,
+            '주민 카드번호 앞자리 '+front+' / 뒷자리 '+back,
+            '신규 접수: 7000042 / '+front,
+            '주민번호 앞 일곱자리 '+front,
+            '주민번호 뒤 여섯자리 '+back,
+            '주민: 뒤 일곱자리 9000042',
+            '주민번호 앞번호 '+front+'-4444',
+            '주민번호 뒤번호 '+back+'●',
+        ):
+            with self.subTest(phrase=bad):
+                self.assertEqual(self.terms(bad), set())
 
     def test_selective_note_txt_and_xlsx_keep_prose_and_restore(self):
         from openpyxl import Workbook, load_workbook

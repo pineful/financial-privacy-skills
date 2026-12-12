@@ -58,6 +58,8 @@ jobs:
           PYCONTROL
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_python_first.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_native_reversible_cli.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_customer_label_review_cli.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_ai_handoff.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_safe_projection.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_result_rehydration.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_local_job_broker.py -v
@@ -125,6 +127,10 @@ jobs:
           python -m unittest discover -s tests -p test_split_identity_scope.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_feedback_v8.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_customer_label_review_cli.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_ai_handoff.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_feedback_v5.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

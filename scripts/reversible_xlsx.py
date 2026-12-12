@@ -139,7 +139,7 @@ def _set_output(sheet, row, col, val):
         cell.data_type = "s"
 
 
-def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_values=None, keep_amount=None, selective_notes=False):
+def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_values=None, keep_amount=None, selective_notes=False, with_coordinates=False):
     """Return new review workbook bytes. No formula, link, comment or styles are copied.
 
     Visible formula or merged cells, malformed packages and oversize input are
@@ -166,7 +166,7 @@ def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_va
         dest.remove(dest.active)
         total = 0
         prepared = []
-        for sheet in source.worksheets:
+        for sheet_no, sheet in enumerate(source.worksheets, 1):
             if sheet.sheet_state != "visible":
                 continue
             if len(prepared) >= MAX_SHEETS or sheet.merged_cells.ranges:
@@ -194,20 +194,25 @@ def project_xlsx(raw, mask_cell, *, layout="auto", redact_value=None, collect_va
             if layout == "pairs" and (len(cols) != 2 or any(row[0] is None and row[1] is not None for row in grid)):
                 raise ValueError("ambiguous key-value layout")
             selected = _sensitive(grid, layout, keep_amount, selective_notes)
-            prepared.append((grid,selected))
+            prepared.append((grid,selected,sheet_no,rows,cols))
         if collect_values:
             # A repeated value outside its recognized field must still be masked.
             # Conservative: do not use arbitrary other sources such as hidden cells.
-            collect_values(_text(grid[r][c]) for grid, selected in prepared
+            collect_values(_text(grid[r][c]) for grid, selected, *_ in prepared
                            for r,c in selected if grid[r][c] is not None)
-        for grid,selected in prepared:
+        for grid,selected,sheet_no,rows,cols in prepared:
             out = dest.create_sheet(f"Sheet{len(dest.worksheets)+1}")
             for r, row in enumerate(grid):
                 for c, val in enumerate(row):
                     if val is None:
                         continue
                     original = _text(val)
-                    transformed = redact_value(original) if (r, c) in selected else mask_cell(original)
+                    if (r,c) in selected:
+                        transformed = redact_value(original)
+                    elif with_coordinates:
+                        transformed = mask_cell(original,(sheet_no,rows[r],cols[c]))
+                    else:
+                        transformed = mask_cell(original)
                     if not isinstance(transformed, str):
                         raise ValueError("invalid masking callback result")
                     if (r, c) in selected or isinstance(val, str) or transformed != original:

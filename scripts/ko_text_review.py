@@ -88,32 +88,63 @@ ID_LABEL=r'(?:주민|외국인)(?:[ \t]*등록)?[ \t]*번호'
 KOREAN_ID_LABELED=re.compile(
     r'(?<![\w])'+ID_LABEL+r'[ \t]*[:：=]?[ \t]*'
     r'(?P<value>[0-9]{6}(?:[ \t]*'+ID_SEPARATOR+r'[ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
-# Parse two semantic fields in a bounded, explicitly labelled record, not
-# arbitrary 6/7 digit sequences. Join only when the next field starts right
-# after punctuation/space, optionally one line break; no prose is skipped.
+# Split identifiers are small labelled records, not a proximity search for
+# numbers. Recognize the field, validate its width, then consume only a bounded
+# grammar of formatting/connectors before a complementary, explicit field.
 ID_TOPIC=r'(?:은|는|이|가)?'
-ID_FIELD_SEP=r'(?:[ \t]*[:：=][ \t]*|[ \t]+)'
+# Consume each horizontal whitespace run only once (also on Python 3.10).
+ID_GAP=r'[ \t]*(?![ \t])'
+ID_FIELD_SEP=rf'(?:{ID_GAP}[:：=]{ID_GAP}|[ \t]+)'
+ID_FRONT_FIELD=r'앞(?:[ \t]*(?:(?:6|여섯)[ \t]*)?자리|[ \t]*번호)?'
+ID_BACK_FIELD=r'(?:뒤|뒷)(?:[ \t]*(?:(?:7|일곱)[ \t]*)?자리|[ \t]*번호)?'
+ID_REDACTION=r'[*xX●•]'
 ID_COMPONENT_VALUE=(
-    r'(?:(?:앞(?:[ \t]*(?:6[ \t]*)?자리)?)'+ID_TOPIC+ID_FIELD_SEP+r'(?P<front>[0-9]{6})'
-    r'|(?:(?:뒤|뒷)(?:[ \t]*(?:7[ \t]*)?자리)?)'
-    +ID_TOPIC+ID_FIELD_SEP+r'(?P<back>[0-9*xX●•]{7}))'+ATTACHED_END)
+    rf'(?:{ID_FRONT_FIELD}{ID_TOPIC}{ID_FIELD_SEP}(?P<front>[0-9]{{6}})'
+    rf'|{ID_BACK_FIELD}{ID_TOPIC}{ID_FIELD_SEP}(?P<back>[0-9*xX●•]{{7}}))'
+    rf'(?![0-9]|{ID_REDACTION}|(?:{ID_SEPARATOR}|,)[0-9])'+ATTACHED_END)
+# A short label is only meaningful immediately before a component (optionally
+# after a list/header separator). Do not change the full-number detection rule.
+ID_SPLIT_LABEL=rf'(?:{ID_LABEL}|(?P<short>주민)(?=[ \t:：=(（/]))'
+ID_BULLET=r'(?:(?:[-*+•▪◦]|[0-9]{1,2}[.)])[ \t]+)'
+ID_HEADER_END=(
+    # A bare heading cannot claim an unrelated line; require punctuation
+    # marking an open record, or an actual list item on that next line.
+    rf'{ID_GAP}(?:[:：=/]{ID_GAP}(?:\r?\n{ID_GAP})?'
+    rf'|\r?\n{ID_GAP}(?={ID_BULLET}))?'
+    rf'{ID_BULLET}?[(（\[【]?{ID_GAP}')
 KOREAN_ID_COMPONENT=re.compile(
-    r'(?<![\w])'+ID_LABEL+ID_TOPIC+r'(?:[ \t]*[:：=][ \t]*(?:\r?\n[ \t]*)?|[ \t]*)[(（]?[ \t]*'+ID_COMPONENT_VALUE)
+    r'(?<![\w])'+ID_SPLIT_LABEL+ID_TOPIC+ID_HEADER_END+ID_COMPONENT_VALUE)
 ID_COMPONENT_NEXT=re.compile(ID_COMPONENT_VALUE)
+ID_RECORD_PUNCT=r'[-‐‑‒–—−,，、/|｜·.。;；]'
+# These parenthetical status markers and connectors do not introduce a new
+# field. Arbitrary parenthetical text is not skipped (e.g., "(카드)").
+ID_STATUS=r'(?:확인|검증)(?:[ \t]*완료)?|미확인'
+ID_STATUS_NOTE=rf'(?:\([ \t]*(?:{ID_STATUS})[ \t]*\)|（[ \t]*(?:{ID_STATUS})[ \t]*）)'
 ID_COMPONENT_JOIN=re.compile(
-    rf'(?:{COPULA}{TOKEN_END})?[ \t]*(?:[,，、/·.。;；][ \t]*)?'
-    r'(?:\r?\n[ \t]*(?:[-•][ \t]+)?)?(?:(?:및|그리고)[ \t]+)?')
+    rf'(?:{COPULA}{TOKEN_END})?{ID_GAP}[)）\]】]?{ID_GAP}(?:{ID_STATUS_NOTE}{ID_GAP})?'
+    rf'(?:{ID_RECORD_PUNCT}{ID_GAP}){{0,3}}'
+    rf'(?:\r?\n{ID_GAP}{ID_BULLET}?)?'
+    r'(?:(?:및|그리고|그[ \t]*다음|이어서|이후)[ \t]+)?'
+    rf'[(（\[【]?{ID_GAP}')
 
 
 def id_component_spans(text):
     for first in KOREAN_ID_COMPONENT.finditer(text):
         part = first.lastgroup
+        # 0/9 remain candidates under the conventional label (the full-ID
+        # detector also recognizes historical codes); shorthand needs more
+        # evidence. Reject neither masked prefixes nor clearly labelled data.
+        short_label = first['short'] is not None
+        if short_label and part == 'back' and first[part][0] in '09':
+            continue
         yield first.span(part)
         join = ID_COMPONENT_JOIN.match(text, first.end())
         if join.end() == first.end():
             continue
         second = ID_COMPONENT_NEXT.match(text, join.end())
         if second and second.lastgroup != part:
+            if short_label and second.lastgroup == 'back' and second['back'][0] in '09':
+                continue
             yield second.span(second.lastgroup)
 
 LABELED_PERSON=re.compile(

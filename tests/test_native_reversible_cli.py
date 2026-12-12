@@ -257,16 +257,22 @@ class NativeCLI(unittest.TestCase):
             self.call('restore',masked,receipt,'--output',restored,'--confirm-local-restore')
             self.assertEqual(restored.read_bytes(),raw)
 
-    def test_selective_note_round_trip_and_ambiguous_count(self):
+    def test_selective_note_round_trip_after_exact_customer_review(self):
         source=self.p/'consultation.txt'
         raw=('윤호 씨에게 안내했다. 윤호 고객님이 연락했다. 구매 고객님과 자산 고객 문의를 접수했다.\n상품: 정기예금\n'
              '상담메모: 일반 안내 후 010-3333-4444 연락. 시험 번호 000101.3000000 확인.').encode()
         source.write_bytes(raw)
         job=self.p/'selective-note'
-        report=self.call('mask',source,'--output-dir',job,'--review-note-spans')
-        self.assertEqual(report['state'],'LOCAL_ONLY')
+        self.call('mask',source,'--output-dir',job,'--review-note-spans',ok=False,error='E20')
+        self.assertFalse(job.exists())
+        review=self.call('review-customer-labels',source,'--review-note-spans')
+        self.assertGreater(len(review['positions']),0)
+        report=self.call('mask',source,'--output-dir',job,'--review-note-spans',
+                         '--customer-review-digest',review['review_digest'],
+                         *(arg for pos in review['positions'] for arg in ('--confirm-business-at',pos)))
+        self.assertEqual(report['state'],'REVIEW_REQUIRED')
         self.assertEqual(report['note_policy'],'CANDIDATE_ONLY_MANUAL_REVIEW')
-        self.assertGreater(report['customer_name_review_candidates'],0)
+        self.assertEqual(report['customer_name_review_candidates'],0)
         preview=job/'masked.txt'
         self.assertIn('일반 안내'.encode(),preview.read_bytes())
         self.assertIn('구매 고객님'.encode(),preview.read_bytes())

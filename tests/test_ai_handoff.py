@@ -143,13 +143,18 @@ class AITest(unittest.TestCase):
                      full_input_byte_limit=MAX_BYTES)
         self.assertEqual(calls,[self.ticket.outbound])
 
-    def test_local_only_prompt_does_not_reach_receiver_without_separate_review(self):
+    def test_unresolved_prompt_does_not_reach_receiver_without_separate_review(self):
         src=self.root/'ambiguous-local-prompt.txt'
         src.write_text('가온 고객님 연락. 고객번호: SYN-PLACEHOLDER-03\n같은 열을 결합해줘.',encoding='utf-8')
         out=self.root/'ambiguous-local-mask'
-        self.assertEqual(self.run_cli('mask-prompt',src,'--output-dir',out)['state'],'LOCAL_ONLY')
+        with self.assertRaises(subprocess.CalledProcessError) as blocked_cli:
+            self.run_cli('mask-prompt',src,'--output-dir',out)
+        self.assertEqual(blocked_cli.exception.returncode,2)
+        self.assertIn(b'E20:',blocked_cli.exception.stderr)
+        self.assertFalse(out.exists())
         with patch.dict(os.environ,self.env):
-            blocked=prepare_pairs((out/'masked.txt').read_text(encoding='utf-8'),DEST,self.pairs,POLICY)
+            # Legacy or manually supplied prompt still faces the independent dispatch gate.
+            blocked=prepare_pairs('가온 고객님 연락. 같은 열을 결합해줘.',DEST,self.pairs,POLICY)
             benign=prepare_pairs('무역 고객 대상 엑셀의 열을 맞춰줘.',DEST,self.pairs,POLICY)
             edited=prepare_pairs('송금 고객 대상 엑셀의 열을 맞춰줘.',DEST,self.pairs,POLICY)
         calls=[]
