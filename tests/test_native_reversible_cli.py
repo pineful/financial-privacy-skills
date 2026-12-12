@@ -303,9 +303,10 @@ class NativeCLI(unittest.TestCase):
     def test_reported_residuals_encrypt_and_restore(self):
         source=self.p/'synthetic-interleaved.txt'
         source.write_bytes(('김하늘이 송금했다. 계좌 000-00-200001로 12,340,000원. '
-                            '다른 계좌는 000-0000-200002. 카드번호 0000-1111-2222-3333.').encode())
+                            '다른 계좌는 000-0000-200002. 카드번호 0000-1111-2222-3333. '
+                            '확인 문장. 주민번호 앞 6자리 880633, 뒷자리 5******.').encode())
         values=('김하늘','000-00-','200001','12,340,000','000-0000-200002',
-                '0000-1111-2222-3333')
+                '0000-1111-2222-3333','880633','5******')
         for operation in ('mask','mask-prompt'):
             dest=self.p/operation
             report=self.call(operation,source,'--output-dir',dest,'--mask-amounts',cfg=self.mask_cfg)

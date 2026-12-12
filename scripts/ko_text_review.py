@@ -88,9 +88,26 @@ ID_LABEL=r'(?:주민|외국인)(?:[ \t]*등록)?[ \t]*번호'
 KOREAN_ID_LABELED=re.compile(
     r'(?<![\w])'+ID_LABEL+r'[ \t]*[:：=]?[ \t]*'
     r'(?P<value>[0-9]{6}(?:[ \t]*'+ID_SEPARATOR+r'[ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
-KOREAN_ID_COMPONENT=re.compile(
-    r'(?<![\w])'+ID_LABEL+r'[ \t]*(?P<part>앞|뒤|뒷)[ \t]*자리'
-    r'(?:[ \t]*[:：=][ \t]*|[ \t]+)(?P<value>[0-9*xX●•]{6,7})'+ATTACHED_END)
+# A component is meaningful only under an explicit ID label, or as the
+# opposite component immediately following a valid component of that label.
+ID_COMPONENT_VALUE=(
+    r'(?:(?:앞[ \t]*(?:6[ \t]*)?자리)(?:[ \t]*[:：=][ \t]*|[ \t]+)(?P<front>[0-9]{6})'
+    r'|(?:(?:뒤|뒷)[ \t]*(?:7[ \t]*)?자리)(?:[ \t]*[:：=][ \t]*|[ \t]+)(?P<back>[0-9*xX●•]{7}))'
+    + ATTACHED_END)
+KOREAN_ID_COMPONENT=re.compile(r'(?<![\w])'+ID_LABEL+GAP+ID_COMPONENT_VALUE)
+ID_COMPONENT_NEXT=re.compile(ID_COMPONENT_VALUE)
+ID_COMPONENT_JOIN=re.compile(r'(?:[ \t]*[,，、/·][ \t]*|[ \t]+(?:및|그리고)[ \t]+|[ \t]+)')
+
+
+def id_component_spans(text):
+    for first in KOREAN_ID_COMPONENT.finditer(text):
+        part = first.lastgroup
+        yield first.span(part)
+        # Never extend the label across a line, sentence, or intervening words.
+        join = ID_COMPONENT_JOIN.match(text, first.end())
+        second = ID_COMPONENT_NEXT.match(text, join.end()) if join else None
+        if second and second.lastgroup != part:
+            yield second.span(second.lastgroup)
 
 LABELED_PERSON=re.compile(
     r'(?:고객명|성명|담당자명|수신인|예금주|계약자명)[ \t]*[:：=][ \t]*'
@@ -227,11 +244,8 @@ def local_candidates(text, *, mask_amounts=False):
     for m in LABELED_PERSON.finditer(text):
         if m['name'] not in NOT_PERSON | NON_NAME_FIELD_VALUE:add(m,'PERSON_CONTEXT','name')
     for m in KOREAN_ID_LABELED.finditer(text):add(m,'KOREAN_ID_CANDIDATE','value')
-    for m in KOREAN_ID_COMPONENT.finditer(text):
-        front=m['part']=='앞'
-        if (front and m['value'].isascii() and m['value'].isdigit() and len(m['value'])==6
-                or not front and len(m['value'])==7):
-            add(m,'KOREAN_ID_CANDIDATE','value')
+    for a,b in id_component_spans(text):
+        hits.append((a,b,'KOREAN_ID_CANDIDATE'))
     for m in KOREAN_ID.finditer(text):
         d=m['dob']
         century=1800 if m['code'] in '09' else 2000 if m['code'] in '3478' else 1900
