@@ -1,24 +1,29 @@
 # Financial Privacy Skills · 금융정보 가리기·복원
 
-[설치·첫 시험·작업별 예시 프롬프트](docs/quickstart.ko.md)
+[설치·첫 시험·작업별 예시 프롬프트](docs/quickstart.ko.md) · [복원 PC 표준 설정: 암호화 개인키와 로컬 복원 기록](docs/protected-local-restore.ko.md)
 
 ## 기본 실행: Python으로 처리
 
 `python scripts/privacy.py --help`에서 통합 명령을 확인하세요. 기존 명령도 그대로 동작합니다.
 
+AUDIT_DIR는 승인된 비동기화 로컬 폴더의 새 절대경로입니다. 같은 설정에 기존 키나 기록 폴더가 있다면 해당 생성 명령을 건너뛰고 기존 파일을 그대로 사용하세요. 복원 기록을 원하지 않으면 `setup-local-audit`와 `--restore-audit-dir`을 생략할 수 있습니다.
+
 ```text
-python scripts/privacy.py setup-local-keys
+python scripts/privacy.py setup-local-keys --encrypt-identity
+python scripts/privacy.py setup-local-audit AUDIT_DIR
 python scripts/privacy.py mask INPUT --output-dir REVIEW_DIR
+# 편집 결과만 복원할 엑셀: 원본 통합문서를 복원표에 넣지 않음
+python scripts/privacy.py mask INPUT.xlsx --output-dir XLSX_REVIEW_DIR --xlsx-result-only
 python scripts/privacy.py mask-prompt PROMPT.txt --output-dir PROMPT_REVIEW_DIR
 python scripts/privacy.py check-pair MASKED MAPPING
-python scripts/privacy.py restore MASKED MAPPING --output OUTPUT --confirm-local-restore
+python scripts/privacy.py restore MASKED MAPPING --output OUTPUT --confirm-local-restore --restore-audit-dir AUDIT_DIR
 ```
 
 설치와 키 관리 방법은 [로컬 파일 가리기·복원 안내](docs/reversible-files.ko.md)를 따르세요. 결과 복원은 [별도 계획·승인](docs/cloud-result-local-restore.ko.md)이 필요합니다. 이 스킬은 마스킹·대조표 검사·복원까지만 담당하며, 모델·MCP·서브에이전트나 로그인은 필요하지 않습니다. 엑셀 결합·요약·비교 같은 업무 요청의 실행은 이 스킬을 호출하는 쪽이 맡습니다. 호출하는 쪽에서 복합 작업을 조율할 때만 서브에이전트를 선택적으로 사용할 수 있습니다. 모델에 보낼 내용은 별도로 생성한 최소 입력을 검토하고 승인한 뒤에만 전달합니다. 작업을 나눈다고 파일 접근이 차단되는 것은 아닙니다. 클라우드 컴퓨터에서 이 명령을 실행하면 파일과 결과는 이미 그 클라우드 환경에 있으므로, PC에서 업로드하기 전 가리는 방식과 다릅니다.
 
 ### AI에 보내기 전과 결과가 돌아온 뒤
 
-1. **보내기 전:** 파일뿐 아니라 개인정보가 들어갈 수 있는 프롬프트도 로컬 UTF-8 TXT로 준비해 `mask-prompt`로 먼저 가립니다. 요청 문장을 모델로 분석하지 않고, 정해진 로컬 규칙과 사용자가 제공한 검증된 탐지 위치만 적용합니다. 한국어로 읽은 전화번호, 은행 계좌 패턴, 주민·외국인 등록번호 후보, 이름·주소 후보를 검사합니다. 예외적으로 회사 내부에서만 쓰는 별칭이나 코드명은 `--local-sensitive-terms TERMS.txt`로 한 줄에 하나씩 로컬 목록을 지정할 수 있습니다. 지원하는 구조에서 알 수 없는 필드를 보수적으로 처리하지만, Excel의 미등록 열과 자유문은 값이 남을 수 있습니다. 탐지 0건은 전송 허가가 아닙니다. 반복 표기·띄어쓰기 변형·미등록 별칭은 누락될 수 있으므로 자동 전송하지 않습니다. 지원되는 형식과 탐지 범위를 확인하고, 실제로 보낼 가린 문장·첨부·파일명을 사람이 검사합니다. 스킬이 전송 버튼을 누르거나 전송을 허가하지 않습니다. 이미 모델 채팅에 입력하거나 첨부한 원본을 이 스킬로 소급해서 보호할 수 없습니다.
+1. **보내기 전:** 파일뿐 아니라 개인정보가 들어갈 수 있는 프롬프트도 로컬 UTF-8 TXT로 준비해 `mask-prompt`로 먼저 가립니다. 요청 문장을 모델로 분석하지 않고, 정해진 로컬 규칙과 사용자가 제공한 검증된 탐지 위치만 적용합니다. 한국어로 읽은 전화번호, 은행 계좌 패턴, 주민·외국인 등록번호 후보, 이름·주소 후보를 검사합니다. 예외적으로 회사 내부에서만 쓰는 별칭이나 코드명은 `--local-sensitive-terms TERMS.txt`로 한 줄에 하나씩 로컬 목록을 지정할 수 있습니다. 지원하는 구조에서 알 수 없는 필드를 보수적으로 처리하지만, Excel의 미등록 열과 자유문은 값이 남을 수 있습니다. 탐지 0건은 전송 허가가 아닙니다. 반복 표기·띄어쓰기 변형·미등록 별칭은 누락될 수 있으므로 자동 전송하지 않습니다. 지원되는 형식과 탐지 범위를 확인하고, 일반 가림본은 로컬 검토용으로 두고, 외부 처리가 승인된 작업은 별도로 준비한 최소 입력만 전송 직전에 검사합니다. 스킬이 전송 버튼을 누르거나 전송을 허가하지 않습니다. 이미 모델 채팅에 입력하거나 첨부한 원본을 이 스킬로 소급해서 보호할 수 없습니다.
 2. **AI 작업:** 호출자가 별도로 검토·승인한 입력만 모델에 전달합니다. 지시를 해석하고 병합·요약하는 일은 호출자와 모델의 몫입니다. 원본, 대조표, 키는 넘기지 않습니다.
 3. **돌아온 뒤:** 승인한 결과 파일과 로컬 대조표를 확인해 결과 속 토큰을 로컬에서 복원합니다. 가공된 결과의 구조를 보존합니다. 의도적으로 빠진 값은 만들지 않고, 알 수 없는 토큰이나 행·열 불일치는 보류합니다.
 

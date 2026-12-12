@@ -30,6 +30,8 @@
 
 リポジトリを取得または展開する際は、`.codex/` と `.agents/` も残してください。検証用の構成は CPython 3.12 と、信頼できる配布元の [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0) です。`age` と `age-keygen`（Windows では `.exe`）を PATH に登録し、`age --version` で確認します。Excel 処理用パッケージはファイルを扱う前にインストールし、最初は実務データではなく合成データを使います。
 
+**新規の復元環境:** 鍵が存在しない場合にのみ、直接開いたローカル端末で `--encrypt-identity` を実行してください。既存の鍵は置き換えません。復元ログは任意です。設定済みのフォルダがある場合は作成を省略し、ログが不要な場合は作成と `--restore-audit-dir` の両方を省略します。詳しくは[保護された復元設定](protected-local-restore.ko.md)を参照してください。
+
 **Windows（PowerShell、ネイティブ CPython x64、ローカル NTFS）:** CLI の実行に WSL2 や Excel は不要です。同期されないローカルドライブ上の絶対パスを指定してください。以下は `C:\LocalWork` が存在し、`review-001` と `restored.xlsx` が存在しない場合の例です。
 
 ```powershell
@@ -38,9 +40,11 @@ $env:PRIVACY_NATIVE_REQUIRE_AGE = '1'
 py -3.12 -m unittest discover -s tests -p 'test_windows_local_security.py' -v
 py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-py -3.12 scripts/privacy.py setup-local-keys
+py -3.12 scripts/privacy.py setup-local-keys --encrypt-identity
+$audit = Join-Path $env:LOCALAPPDATA 'financial-privacy-restore-audit'
+py -3.12 scripts/privacy.py setup-local-audit $audit
 py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\PrivateVault\JOB.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\PrivateVault\JOB.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore --restore-audit-dir $audit
 ```
 
 **Linux（シェル）:** リポジトリのルートで実行します。OS レベルでソケットを制限する場合はサブコマンドの前に `--strict-linux-isolation` を指定します（任意、libseccomp が必要）。
@@ -49,14 +53,16 @@ py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\Pr
 python3.12 -m pip install -r requirements-reversible.txt
 PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-python3.12 scripts/privacy.py setup-local-keys
+python3.12 scripts/privacy.py setup-local-keys --encrypt-identity
+audit="$HOME/.financial-privacy-restore-audit"
+python3.12 scripts/privacy.py setup-local-audit "$audit"
 python3.12 scripts/privacy.py mask sample.xlsx --output-dir ./review-001
-python3.12 scripts/privacy.py restore ./review-001/masked.xlsx /private/vault/JOB.age --output ./restored.xlsx --confirm-local-restore
+python3.12 scripts/privacy.py restore ./review-001/masked.xlsx /private/vault/JOB.age --output ./restored.xlsx --confirm-local-restore --restore-audit-dir "$audit"
 ```
 
 ### 鍵と復元の仕組み
 
-- 鍵ペアは、復元を許可されたアカウントで初回に作成します。公開鍵 `recipient.agepub` は復元ファイルの暗号化に使います。出所を確認したうえで、マスキング担当のアカウントに配置できます。秘密鍵 `identity.agekey` は、復元が許可された環境だけに保管します。復元ファイルと一緒に共有しないでください。秘密鍵を失うと既存の復元ファイルを開けないため、必要な場合は、別のアクセス制限された場所にバックアップします。
+- 鍵ペアは、復元を許可されたアカウントで初回に作成します。公開鍵 `recipient.agepub` は復元ファイルの暗号化に使います。出所を確認したうえで、マスキング担当のアカウントに配置できます。秘密鍵 暗号化された `identity.agekey.age`（既存の暗号化されていない形式は `identity.agekey`） は、復元が許可された環境だけに保管します。復元ファイルと一緒に共有しないでください。秘密鍵を失うと既存の復元ファイルを開けないため、必要な場合は、別のアクセス制限された場所にバックアップします。
 - 既定の鍵の保存先は Windows では `%LOCALAPPDATA%\financial-privacy`、Linux では `$XDG_CONFIG_HOME/financial-privacy/`（未設定なら `~/.config/financial-privacy/`）です。Windows では、復元用の秘密鍵に他のユーザーがアクセスできない設定であることを確認します。同じアカウントでエージェントやコマンドを分けても、OS の権限は分離されません。
 - Excel の復元ファイルには、値の対応情報だけでなく、**原本のブック全体を暗号化したコピー**が含まれます。原本と同じ機密性で扱ってください。復元には、変更していないマスキング済みファイル、それと対になった暗号化済みの復元ファイル、対応する秘密鍵が必要です。編集、再保存、AI による書き換えを行ったファイルは復元対象外です。既存ファイルは上書きしません。暗号化とハッシュの一致は作成者の証明ではないため、信頼できる経路で受け取った組だけを復元します。
 

@@ -214,7 +214,7 @@ def prepare_xlsx(masked, mapping, output, reversible):
 
 
 def pairs_to_slots(pairs, limit, reversible):
-    from reversible_file import HEX, MAX_ARTIFACT, MAX_SOURCE, RECEIPT, XLSX_RECEIPT, decode_receipt
+    from reversible_file import HEX, MAX_ARTIFACT, MAX_SOURCE, RECEIPT, XLSX_RECEIPT, XLSX_RESULT_RECEIPT, decode_receipt
     if not 0 < len(pairs) <= MAX_PAIRS:
         raise ValueError('pair count')
     slots, jobs, exact_pairs = {}, set(), []
@@ -232,16 +232,24 @@ def pairs_to_slots(pairs, limit, reversible):
         receipt = decode_receipt(reversible.decrypt_map_bytes(sealed))
         if not isinstance(receipt, dict):
             raise ValueError('invalid map')
-        fields = {'format','job','suffix','masked_sha256','original_sha256','slots'}
-        if kind == '.xlsx':
-            fields |= {'original_workbook'}
+        fields = {'format','job','suffix','masked_sha256','slots'}
+        result_only = kind == '.xlsx' and receipt.get('format') == XLSX_RESULT_RECEIPT
+        expected_format = RECEIPT
+        if result_only:
+            expected_format = XLSX_RESULT_RECEIPT
+        else:
+            fields.add('original_sha256')
+            if kind == '.xlsx':
+                fields.add('original_workbook')
+                expected_format = XLSX_RECEIPT
         declared = receipt.get('slots')
         job = receipt.get('job')
         if (set(receipt) != fields or not isinstance(job, str) or not HEX_32.fullmatch(job)
                 or job in jobs or receipt['suffix'] != kind
-                or receipt['format'] != (XLSX_RECEIPT if kind == '.xlsx' else RECEIPT)
+                or receipt['format'] != expected_format
                 or receipt['masked_sha256'] != digest(masked)
-                or not isinstance(receipt['original_sha256'],str) or not HEX.fullmatch(receipt['original_sha256'])
+                or (not result_only and (not isinstance(receipt['original_sha256'],str)
+                                         or not HEX.fullmatch(receipt['original_sha256'])))
                 or not isinstance(declared,list) or not 0 < len(declared) <= MAX_SLOTS
                 or len(slots) + len(declared) > MAX_SLOTS):
             raise ValueError('invalid or mismatched paired artifacts')

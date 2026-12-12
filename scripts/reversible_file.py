@@ -5,7 +5,8 @@ Never send an original, mapping, identity, or restored file to a model.
 import argparse
 import base64
 import csv
-from datetime import date
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
 import hashlib
 import io
 import json
@@ -20,7 +21,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-from ko_text_review import AMOUNT_FIELD, DOCUMENT_ID, count_uncertain_customer_names, local_candidates, imported_candidates
+from ko_text_review import AMOUNT_FIELD, DOCUMENT_ID, GENERAL_PRODUCTS, count_uncertain_customer_names, local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
 from structured_review import field, normalize
 from result_rehydration import UnsafeResultText
@@ -31,8 +32,12 @@ MAX_SLOTS = 10000
 SUFFIXES = {'.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl'}
 RECEIPT = 'financial-privacy-map-v1'
 XLSX_RECEIPT = 'financial-privacy-xlsx-v1'
+XLSX_RESULT_RECEIPT = 'financial-privacy-xlsx-result-v1'
 MAX_WORKBOOK = 5_000_000
 WINDOWS = sys.platform == 'win32'
+PLAIN_IDENTITY = 'identity.agekey'
+ENCRYPTED_IDENTITY = 'identity.agekey.age'
+AGE_HEADER = b'age-encryption.org/v1\n'
 RECIPIENT = re.compile(r'age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1800,2400}\Z')
 TOKEN = re.compile(r'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END\Z')
 HEX = re.compile(r'[0-9a-f]{64}\Z')
@@ -95,7 +100,12 @@ def write_new(path, data):
 class CryptoDependencyError(ValueError):
     """Missing or incompatible local binary; do not expose paths or stderr."""
 
-def crypto(program, args=(), payload=None):
+class IdentityProtectionError(ValueError):
+    """A local interactive identity operation could not be completed safely."""
+
+def crypto(program, args=(), payload=None, *, interactive=False):
+    if interactive and not (sys.stdin.isatty() and sys.stderr.isatty()):
+        raise IdentityProtectionError('interactive terminal required')
     binary = shutil.which(program)
     if not binary:
         raise CryptoDependencyError('verified age runtime required')
@@ -110,8 +120,10 @@ def crypto(program, args=(), payload=None):
     if version.returncode or version.stdout.strip() != b'v1.4.0':
         raise CryptoDependencyError('verified age runtime required')
     p = subprocess.run([binary,*args], input=payload, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, timeout=25, check=False)
+                       stderr=None if interactive else subprocess.PIPE, timeout=180 if interactive else 25, check=False)
     if p.returncode or not 0 < len(p.stdout) <= MAX_ARTIFACT:
+        if interactive:
+            raise IdentityProtectionError('interactive age operation failed')
         raise ValueError('age operation failed')
     return p.stdout
 
@@ -121,7 +133,7 @@ def recipient(data):
         raise ValueError('one native age post-quantum recipient required')
     return p[0]
 
-def setup():
+def setup(*, encrypt_identity=False):
     directory = config()
     if WINDOWS:
         from windows_local_security import require_local, restrict_private, check_private
@@ -140,20 +152,24 @@ def setup():
         check_private(directory)
     elif not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError('private configuration directory required')
-    private = directory/'identity.agekey'
+    private = directory/(ENCRYPTED_IDENTITY if encrypt_identity else PLAIN_IDENTITY)
+    other = directory/(PLAIN_IDENTITY if encrypt_identity else ENCRYPTED_IDENTITY)
     public = directory/'recipient.agepub'
-    if private.exists() or public.exists():
+    if any(os.path.lexists(path) for path in (private, other, public)):
         raise ValueError('existing keys; no replacement')
     key = crypto('age-keygen')
     # Derive public half through stdin; private never appears in argv or stdout.
     pub = recipient(crypto('age-keygen',['-y'],key))
-    write_new(private,key)
+    stored = (crypto('age',['--passphrase'],key,interactive=True) if encrypt_identity else key)
+    if encrypt_identity and not is_encrypted_identity(stored):
+        raise IdentityProtectionError('wrapped identity not verified')
+    write_new(private,stored)
     try:
         write_new(public,(pub+'\n').encode('ascii'))
     except Exception:
         private.unlink(missing_ok=True)
         raise
-    return {'state':'LOCAL_KEYS_READY'}
+    return {'state':'LOCAL_KEYS_READY','identity_storage':('AGE_PASSPHRASE' if encrypt_identity else 'OWNER_ONLY_PLAINTEXT')}
 
 ADDRESS_POLICIES = ('mask','keep','dong')
 PHYSICAL_ADDRESS = {normalize(s) for s in (
@@ -231,16 +247,12 @@ def is_plain_amount(value):
     raw = str(value).strip()
     return bool(AMOUNT_FIELD.fullmatch(raw) and not local_candidates(raw))
 
-_GENERAL_PRODUCTS = frozenset(('예금','정기예금','적금','정기적금','보통예금',
-                              '주택담보대출','신용대출','전세자금대출','체크카드'))
-
-
 def known_note_metadata(key, value):
     """Only narrow, typed generic fields; free-text values remain protected."""
     label = normalize(key)
     v = value.strip()
     if label in ('상품','상품유형','상품종류'):
-        if v in _GENERAL_PRODUCTS:
+        if v in GENERAL_PRODUCTS:
             return True
         m = re.fullmatch(r'(정기예금|정기적금)[ \t]+([1-9][0-9]?)[ \t]*개월',v)
         return m is not None and 1 <= int(m[2]) <= 60
@@ -482,6 +494,8 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
             hits.extend(supplied_terms(s,terms))
     else:raise ValueError('unsupported default reversible format')
     hits=merged_hits([(a+bom,b+bom,q) for a,b,q in hits])
+    if not hits and suffix in {'.txt','.md','.markdown'} and count_uncertain_customer_names(s):
+        raise ValueError('ambiguous short customer labels')
     if not hits or len(hits)>MAX_SLOTS:
         raise ValueError('no verified candidates, or too many')
     for _ in range(8):
@@ -505,7 +519,7 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
     return masked,{'format':RECEIPT,'job':job,'suffix':suffix,'masked_sha256':digest(masked),
                    'original_sha256':digest(raw),'slots':m}
 
-def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_spans=False):
+def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_spans=False, result_only=False):
     from reversible_xlsx import project_xlsx
     job = secrets.token_hex(16)
     slots = []
@@ -535,16 +549,20 @@ def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_s
         result = ''.join(parts) + text[pos:]
         if stats is not None:
             stats['residual_number_runs'] += residual_number_runs(result)
-            stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(text)
+            stats['customer_name_review_candidates'] = stats.get('customer_name_review_candidates',0)+count_uncertain_customer_names(result)
         return result
 
     masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect, keep_amount=None if mask_amounts else is_plain_amount,
                           selective_notes=review_note_spans)
     if not slots:
+        if stats and stats.get('customer_name_review_candidates'):
+            raise ValueError('ambiguous short customer labels')
         raise ValueError('no workbook candidates; human review required')
-    return masked, {'format': XLSX_RECEIPT, 'job': job, 'suffix': '.xlsx',
-                    'masked_sha256': digest(masked), 'original_sha256': digest(raw),
-                    'slots': slots, 'original_workbook': base64.b64encode(raw).decode('ascii')}
+    receipt = {'format': XLSX_RESULT_RECEIPT if result_only else XLSX_RECEIPT,
+               'job': job, 'suffix': '.xlsx', 'masked_sha256': digest(masked), 'slots': slots}
+    if not result_only:
+        receipt.update(original_sha256=digest(raw), original_workbook=base64.b64encode(raw).decode('ascii'))
+    return masked, receipt
 
 
 def require_private_directory(vault):
@@ -603,10 +621,12 @@ def default_vault(directory):
     return private_vault(vault,directory)
 
 
-def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None,mask_amounts=False,legacy_private_pair=False,review_note_spans=False):
+def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,*,prompt=False,term_file=None,vault_dir=None,mask_amounts=False,legacy_private_pair=False,review_note_spans=False,xlsx_result_only=False):
     ext=path.suffix.lower()
     if prompt and (ext != '.txt' or address_policy != 'mask'):
         raise ValueError('unsupported prompt format or policy')
+    if xlsx_result_only and ext != '.xlsx':
+        raise ValueError('result-only workbook mode requires XLSX')
     if review_note_spans and ext not in {'.txt','.xlsx'}:
         raise ValueError('selective note review supports TXT and XLSX only')
     if ext not in SUFFIXES | {'.xlsx'}:raise ValueError('unsupported reversible format')
@@ -627,14 +647,15 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
     stats = {'residual_number_runs': 0, 'customer_name_review_candidates': 0}
     if ext == '.xlsx':
         if context:raise ValueError('context spans unsupported for workbook')
-        masked,receipt=make_xlsx_mask(raw,layout,stats=stats,mask_amounts=mask_amounts,review_note_spans=review_note_spans)
+        masked,receipt=make_xlsx_mask(raw,layout,stats=stats,mask_amounts=mask_amounts,
+                                      review_note_spans=review_note_spans,result_only=xlsx_result_only)
     else:
         extra=json.loads(read_regular(context,MAX_SOURCE)) if context else None
         terms=read_regular(term_file,32_768).decode('utf-8-sig') if term_file else None
         masked,receipt=make_mask(raw,ext,'columns' if layout=='auto' else layout,extra,
                                  address_policy=address_policy,prompt=prompt,terms=terms,mask_amounts=mask_amounts,review_note_spans=review_note_spans)
         stats['residual_number_runs'] = residual_number_runs(masked.decode('utf-8'))
-        stats['customer_name_review_candidates'] = (count_uncertain_customer_names(raw.decode('utf-8')) if ext in {'.txt','.md','.markdown'} else 0)
+        stats['customer_name_review_candidates'] = (count_uncertain_customer_names(masked.decode('utf-8')) if ext in {'.txt','.md','.markdown'} else 0)
     payload=json.dumps(receipt,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if len(payload)>MAX_ARTIFACT-65_536 or len(masked)>MAX_ARTIFACT:raise ValueError('artifact bounds')
     sealed=crypto('age',['--encrypt','--recipient',pub],payload)
@@ -654,13 +675,15 @@ def mask(path,directory,layout,context,address_policy='mask',source_sha256=None,
             target.unlink(missing_ok=True)
         directory.rmdir()
         raise
-    result = {'state':('REVIEW_REQUIRED' if address_policy=='mask' else 'LOCAL_ONLY'),'mapping':map_name,'mapping_location':('PRIVATE_VAULT' if vault is not None else 'PREVIEW_DIRECTORY'),'masked':'masked'+ext,'masked_spans':len(receipt['slots']), **stats}
+    result = {'state':('LOCAL_ONLY' if stats['customer_name_review_candidates'] or address_policy!='mask' else 'REVIEW_REQUIRED'),'mapping':map_name,'mapping_location':('PRIVATE_VAULT' if vault is not None else 'PREVIEW_DIRECTORY'),'masked':'masked'+ext,'masked_spans':len(receipt['slots']), **stats}
     if prompt:
         result['prompt_preview'] = 'MANUAL_REVIEW_ONLY'
     if review_note_spans:
         result['note_policy'] = 'CANDIDATE_ONLY_MANUAL_REVIEW'
     if ext == '.xlsx':
         result['workbook_preview'] = 'VISIBLE_VALUES_ONLY'
+        if xlsx_result_only:
+            result['workbook_recovery'] = 'EDITED_RESULT_ONLY'
     return result
 
 def restore_workbook(masked, receipt):
@@ -687,8 +710,11 @@ def restore_workbook(masked, receipt):
 
 
 def restore_bytes(masked,receipt):
-    if isinstance(receipt,dict) and receipt.get('format') == XLSX_RECEIPT:
-        return restore_workbook(masked, receipt)
+    if isinstance(receipt,dict):
+        if receipt.get('format') == XLSX_RESULT_RECEIPT:
+            raise ValueError('result-only map cannot restore exact workbook')
+        if receipt.get('format') == XLSX_RECEIPT:
+            return restore_workbook(masked, receipt)
     if not isinstance(receipt,dict) or set(receipt)!= {'format','job','suffix','masked_sha256','original_sha256','slots'}:
         raise ValueError('receipt fields')
     job=receipt['job'];slots=receipt['slots'];prefix=f'ZPRIV2_{job}_'
@@ -712,15 +738,120 @@ def restore_bytes(masked,receipt):
         raise ValueError('original mismatch')
     return raw
 
+def is_encrypted_identity(data):
+    # Accept only binary native age password wrapping, not plugin identities.
+    return data.startswith(AGE_HEADER+b'-> scrypt ')
+
+
 def decrypt_map_bytes(sealed):
-    key_path=config()/'identity.agekey'
-    # Invoke age with an identity path only after owner, permission and type checks.
-    # With separate OS identities, only the restore process can read this path.
-    identity=read_regular(key_path,4096,private=True)
+    if not sealed.startswith(AGE_HEADER):raise ValueError('invalid age envelope')
+    root = require_private_directory(config())
+    plain, wrapped = root/PLAIN_IDENTITY, root/ENCRYPTED_IDENTITY
+    if os.path.lexists(wrapped):
+        if os.path.lexists(plain):
+            raise IdentityProtectionError('multiple local identities')
+        identity = read_regular(wrapped,8192,private=True)
+        if not is_encrypted_identity(identity):
+            raise IdentityProtectionError('invalid encrypted identity')
+        # Pinned age unlocks the identity on its controlling terminal.
+        # Never unwrap into a file, Python stdout, argv or an environment variable.
+        return crypto('age',['--decrypt','--identity',str(wrapped)],sealed,interactive=True)
+    identity=read_regular(plain,4096,private=True)
     if len([s for s in identity.splitlines() if s.startswith(b'AGE-SECRET-KEY-PQ-')])!=1:
         raise ValueError('native PQ identity required')
-    if not sealed.startswith(b'age-encryption.org/v1\n'):raise ValueError('invalid age envelope')
-    return crypto('age',['--decrypt','--identity',str(key_path)],sealed)
+    return crypto('age',['--decrypt','--identity',str(plain)],sealed)
+
+
+class AuditRecordError(ValueError):
+    def __init__(self, *, wrote_output=False):
+        self.wrote_output = wrote_output
+
+
+class AuditDirectorySetupError(ValueError):
+    """Safe, path-free setup diagnostic."""
+
+
+def setup_audit_directory(directory):
+    """Explicitly create a new empty private audit directory; never modify an existing one."""
+    if not directory.is_absolute():
+        raise AuditDirectorySetupError('Use a new absolute local directory.')
+    try:
+        if WINDOWS:
+            from windows_local_security import require_local, restrict_private
+            directory = require_local(directory)
+        if not directory.parent.is_dir():
+            raise AuditDirectorySetupError('The parent directory must already exist.')
+        if os.path.lexists(directory):
+            raise AuditDirectorySetupError('That path already exists; choose a new directory.')
+        if not WINDOWS:
+            directory = directory.parent.resolve(strict=True)/directory.name
+        root = config().resolve()
+        if directory == root or root in directory.parents or directory in root.parents:
+            raise AuditDirectorySetupError('Use a directory separate from the key directory.')
+        if WINDOWS:
+            # Publish an empty directory only after applying the owner-only DACL.
+            stage = Path(tempfile.mkdtemp(prefix='.audit-stage-', dir=directory.parent))
+            try:
+                restrict_private(stage)
+                stage.rename(directory)  # Windows rename never replaces an existing path.
+            finally:
+                if stage.exists():
+                    stage.rmdir()
+        else:
+            directory.mkdir(mode=0o700)
+        require_private_directory(directory)
+    except AuditDirectorySetupError:
+        raise
+    except FileExistsError:
+        raise AuditDirectorySetupError('That path already exists; choose a new directory.') from None
+    except (OSError,ValueError,RuntimeError):
+        raise AuditDirectorySetupError('Could not create or verify an owner-only directory on this local filesystem.') from None
+    return {'state':'LOCAL_AUDIT_DIRECTORY_READY'}
+
+
+@contextmanager
+def restore_audit(directory, output, action):
+    """Journal the entire confirmed local attempt, not just the final write."""
+    if directory is None:
+        yield write_new
+        return
+    try:
+        if WINDOWS:
+            from windows_local_security import require_local
+            output = require_local(output)
+        directory = private_vault(directory,output)
+        root = config().resolve()
+        if output.resolve().parent == directory or directory == root or root in directory.parents:
+            raise ValueError('separate audit directory required')
+        event = secrets.token_hex(16)
+        def record(phase):
+            payload = {'schema':1,'event':event,'utc':datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                       'operation':action,'phase':phase}
+            write_new(directory/(event+'-'+phase+'.json'),
+                      (json.dumps(payload,separators=(',',':'))+'\n').encode('ascii'))
+        record('started')
+    except (OSError,ValueError,RuntimeError):
+        raise AuditRecordError() from None
+    try:
+        yield write_new
+    except BaseException:
+        try:
+            record('failed')
+        except (OSError,ValueError,RuntimeError):
+            # Leave the start record and preserve the original failure/interrupt.
+            pass
+        raise
+    else:
+        try:
+            record('completed')
+        except (OSError,ValueError,RuntimeError):
+            raise AuditRecordError(wrote_output=True) from None
+
+
+def audited_output(directory, output, content, action):
+    """Compatibility helper for journaling a standalone write."""
+    with restore_audit(directory, output, action) as writer:
+        writer(output, content)
 
 
 def decode_receipt(plain):
@@ -734,14 +865,15 @@ def decode_receipt(plain):
     return json.loads(plain,object_pairs_hook=unique)
 
 
-def restore(masked_path,mapping,output,confirmed):
+def restore(masked_path,mapping,output,confirmed,*,audit_dir=None):
     if not confirmed:raise ValueError('explicit local restore required')
-    sealed=read_regular(mapping,MAX_ARTIFACT,private=True)
-    want=decode_receipt(decrypt_map_bytes(sealed))
-    raw=restore_bytes(read_regular(masked_path,MAX_ARTIFACT),want)
-    # Do not give the original a misleading extension. Filename equality is not required.
-    if output.suffix.lower()!=want['suffix']:raise ValueError('restore extension differs')
-    write_new(output,raw)
+    with restore_audit(audit_dir,output,'restore') as writer:
+        sealed=read_regular(mapping,MAX_ARTIFACT,private=True)
+        want=decode_receipt(decrypt_map_bytes(sealed))
+        raw=restore_bytes(read_regular(masked_path,MAX_ARTIFACT),want)
+        # Do not give the original a misleading extension. Filename equality is not required.
+        if output.suffix.lower()!=want['suffix']:raise ValueError('restore extension differs')
+        writer(output,raw)
     return {'state':'RESTORED_LOCAL','restored_spans':len(want['slots'])}
 
 def check_pair(masked_path, mapping):
@@ -755,9 +887,10 @@ def check_pair(masked_path, mapping):
     receipt = decode_receipt(plain)
     if not isinstance(receipt,dict) or receipt.get('suffix') != kind:
         raise ValueError('paired format mismatch')
-    restore_bytes(masked, receipt)  # Independently checks the original hash in memory.
-    paired_slots = len(receipt['slots'])
-    if kind == '.xlsx':
+    result_only = kind == '.xlsx' and receipt.get('format') == XLSX_RESULT_RECEIPT
+    if not result_only:
+        restore_bytes(masked, receipt)  # Independently checks the original hash in memory.
+    if kind == '.xlsx' and not result_only:
         # Verify all issued workbook placeholders, not only the archived original.
         from result_rehydration import inspect_values_book, visible_cells, substitute
         book = inspect_values_book(masked)
@@ -784,14 +917,16 @@ def check_pair(masked_path, mapping):
             result_rehydration.pairs_to_slots([(masked_path,mapping)],kind,
                 SimpleNamespace(read_regular=selected,decrypt_map_bytes=lambda _:plain))
         except ValueError:
+            if result_only:  # The edited-result checks are mandatory for this receipt.
+                raise
             edited = 'BLOCKED_FOR_EDITED_RESULT'
         else:
             edited = 'PAIR_ELIGIBLE'
     fingerprint = digest(b'financial-privacy-pair-v1\0' + bytes.fromhex(digest(masked))
                          + bytes.fromhex(digest(sealed)))
-    return {'state':'PAIR_VERIFIED_LOCAL','issued_tokens':paired_slots,
+    return {'state':'PAIR_VERIFIED_LOCAL','issued_tokens':len(receipt['slots']),
             'local_pair_fingerprint':fingerprint,
-            'exact_original_verified':True,'edited_result':edited,
+            'exact_original_verified':not result_only,'edited_result':edited,
             'approval_required_for_restore':True}
 
 def main():
@@ -799,7 +934,11 @@ def main():
     p.add_argument('--strict-linux-isolation',action='store_true',
                    help='Optional: require the Linux socket guard before opening inputs')
     modes=p.add_subparsers(dest='cmd',required=True)
-    modes.add_parser('setup-local-keys')
+    setup_mode=modes.add_parser('setup-local-keys')
+    setup_mode.add_argument('--encrypt-identity',action='store_true',
+                            help='Require a terminal and save a passphrase-encrypted age identity')
+    audit_mode=modes.add_parser('setup-local-audit')
+    audit_mode.add_argument('directory',type=Path,help='New absolute local directory outside the key directory')
     m=modes.add_parser('mask');m.add_argument('source',type=Path);m.add_argument('--output-dir',type=Path,required=True)
     m.add_argument('--layout',choices=['auto','columns','pairs'],default='auto')
     m.add_argument('--local-context-spans',type=Path)
@@ -813,10 +952,13 @@ def main():
     mp.add_argument('--local-sensitive-terms',type=Path,help='Exact private aliases, one per line; stays local')
     for mode in (m,mp):
         mode.add_argument('--mask-amounts',action='store_true',help='Also mask financial amounts')
+    m.add_argument('--xlsx-result-only',action='store_true',
+                   help='XLSX only: omit the original workbook; restore edited results only')
     m.add_argument('--legacy-private-pair',action='store_true',help=argparse.SUPPRESS)
     c=modes.add_parser('check-pair');c.add_argument('masked',type=Path);c.add_argument('mapping',type=Path)
     r=modes.add_parser('restore');r.add_argument('masked',type=Path);r.add_argument('mapping',type=Path)
     r.add_argument('--output',type=Path,required=True);r.add_argument('--confirm-local-restore',action='store_true')
+    r.add_argument('--restore-audit-dir',type=Path,help='Existing separate owner-only directory for local audit records')
     entry = modes.add_parser('prepare-result-xlsx')
     entry.add_argument('masked',type=Path)
     entry.add_argument('--mapping',required=True,type=Path)
@@ -832,6 +974,7 @@ def main():
             entry.add_argument('--approval-digest', required=True)
             entry.add_argument('--output',type=Path,required=True)
             entry.add_argument('--confirm-local-restore',action='store_true')
+            entry.add_argument('--restore-audit-dir',type=Path,help='Existing separate owner-only directory for local audit records')
     for parser in (m, mp):
         parser.add_argument('--review-note-spans',action='store_true',
                             help='TXT/XLSX only: mask recognized candidates in note fields instead of hiding the full note; manually review all retained text')
@@ -840,24 +983,40 @@ def main():
         os.umask(0o077)
     try:
         guard = require_no_egress() if a.strict_linux_isolation else 'not_forced_local_tools_only'
-        if a.cmd=='setup-local-keys':ans=setup()
+        if a.cmd=='setup-local-keys':ans=setup(encrypt_identity=a.encrypt_identity)
+        elif a.cmd=='setup-local-audit':ans=setup_audit_directory(a.directory)
         elif a.cmd=='mask':ans=mask(a.source,a.output_dir,a.layout,a.local_context_spans,a.address_policy,a.expected_source_sha256,
-                                    vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,legacy_private_pair=a.legacy_private_pair,review_note_spans=a.review_note_spans)
+                                    vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,legacy_private_pair=a.legacy_private_pair,
+                                    review_note_spans=a.review_note_spans,xlsx_result_only=a.xlsx_result_only)
         elif a.cmd=='mask-prompt':ans=mask(a.source,a.output_dir,'auto',a.local_context_spans,prompt=True,
                                                 term_file=a.local_sensitive_terms,vault_dir=a.vault_dir,mask_amounts=a.mask_amounts,review_note_spans=a.review_note_spans)
         elif a.cmd=='check-pair':ans=check_pair(a.masked,a.mapping)
-        elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore)
+        elif a.cmd=='restore':ans=restore(a.masked,a.mapping,a.output,a.confirm_local_restore,audit_dir=a.restore_audit_dir)
         elif a.cmd=='prepare-result-xlsx':
             import result_rehydration
             ans=result_rehydration.prepare_xlsx(a.masked,a.mapping,a.output,SimpleNamespace(read_regular=read_regular,
                 decrypt_map_bytes=decrypt_map_bytes,write_new=write_new))
         else:
             import result_rehydration
-            ans=result_rehydration.run(a.result,a.pair,SimpleNamespace(read_regular=read_regular,
-                decrypt_map_bytes=decrypt_map_bytes,write_new=write_new),
-                expected=getattr(a,'approval_digest',None), output=getattr(a,'output',None),
-                confirmed=getattr(a,'confirm_local_restore',False),
-                allow_omissions=a.allow_omissions)
+            confirmed = getattr(a,'confirm_local_restore',False)
+            output = getattr(a,'output',None)
+            audit_dir = getattr(a,'restore_audit_dir',None) if confirmed else None
+            with restore_audit(audit_dir,output,'restore-result') as writer:
+                ans=result_rehydration.run(a.result,a.pair,SimpleNamespace(read_regular=read_regular,
+                    decrypt_map_bytes=decrypt_map_bytes,write_new=writer),
+                    expected=getattr(a,'approval_digest',None), output=output,
+                    confirmed=confirmed, allow_omissions=a.allow_omissions)
+    except IdentityProtectionError:
+        print('BLOCKED_REVIEW_REQUIRED E15: Check for a local terminal and one usable age identity.',file=sys.stderr)
+        return 2
+    except AuditDirectorySetupError as exc:
+        print('BLOCKED_REVIEW_REQUIRED E17: '+str(exc),file=sys.stderr)
+        return 2
+    except AuditRecordError as exc:
+        detail = ('Output exists; completion audit record could not be written.' if exc.wrote_output
+                  else 'Audit record could not be started; no restored output was written.')
+        print('BLOCKED_REVIEW_REQUIRED E16: '+detail,file=sys.stderr)
+        return 2
     except CryptoDependencyError:
         print('BLOCKED_REVIEW_REQUIRED E01: age and age-keygen v1.4.0 required.',file=sys.stderr)
         return 2
@@ -876,7 +1035,10 @@ def main():
             detail = {
                 'selective note review supports TXT and XLSX only':'E03: selective note review requires TXT or XLSX.',
                 'unsupported reversible format':'E03: this file format is not supported.',
+                'result-only workbook mode requires XLSX':'E03: --xlsx-result-only requires XLSX.',
+                'result-only map cannot restore exact workbook':'E19: this mapping supports edited-result restore only; retain the original separately.',
                 'no verified candidates, or too many':'E06: no verified candidates or candidate limit reached; review locally.',
+                'ambiguous short customer labels':'E20: unresolved short customer labels; local review required, no copy created.',
                 'no workbook candidates; human review required':'E06: no verified candidates; review locally.',
                 'result changed since approval':'E07: the result or selected pairs changed since approval.',
                 'wrong or edited workbook pair':'E07: original masking and map do not match.',
@@ -897,7 +1059,9 @@ def main():
     except Exception:
         print('BLOCKED_REVIEW_REQUIRED: verify local key setup, supported source, and exact file pair.',file=sys.stderr)
         return 2
-    if ans.get('customer_name_review_candidates') or ans.get('residual_number_runs') or ans.get('note_policy'):
+    if ans.get('customer_name_review_candidates'):
+        print('LOCAL_ONLY: Unresolved short customer labels may be names. Confirm locally before any sharing.',file=sys.stderr)
+    if ans.get('residual_number_runs') or ans.get('note_policy'):
         print('REVIEW_REQUIRED: Confirm candidate masks and review all retained text before sharing.',file=sys.stderr)
     print(json.dumps({**ans,'network_guard':guard}))
     return 3 if ans['state'] == 'BLOCKED_INCOMPLETE_RESULT' else 0

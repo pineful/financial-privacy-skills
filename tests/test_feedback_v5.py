@@ -10,8 +10,8 @@ from reversible_file import make_mask, make_xlsx_mask, residual_number_runs, res
 
 
 SENSITIVE = (
-    ('윤호 고객님이 연락했다', '윤호'),
-    ('서진 고객과 통화했다', '서진'),
+    ('윤호 씨에게 안내 후 윤호 고객님이 연락했다', '윤호'),
+    ('서진 씨에게 안내 후 서진 고객과 통화했다', '서진'),
     ('고객 강가온 과장에게 전달', '강가온'),
     ('식별 정보 000101.3000000 확인', '000101.3000000'),
     ('식별 정보 000101-3000000 확인', '000101-3000000'),
@@ -75,7 +75,7 @@ class FeedbackV5(unittest.TestCase):
             v=out.active.cell(i,1).value
             self.assertIn('일반 안내',v)
             self.assertNotIn(original,v)
-        self.assertEqual(stats['customer_name_review_candidates'],2)
+        self.assertEqual(stats['customer_name_review_candidates'],0)
         self.assertEqual(restore_bytes(masked,pair),raw)
 
     def test_dotted_and_hyphenated_residual_count(self):
