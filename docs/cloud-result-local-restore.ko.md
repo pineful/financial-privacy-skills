@@ -24,8 +24,8 @@ python scripts/merge_xlsx_local.py ABSOLUTE_INPUT_FOLDER --output ABSOLUTE_NEW_X
 4. 로컬 터미널에서 `plan-result`를 실행하고 상태·누락 개수와 가린 결과의 배치를 직접 검토합니다. `--pair`는 각각 **로컬에서 최초 발급한** 가린 사본과 암호화 대조표입니다. 모델이 반환한 파일이나 대조표를 신뢰된 짝으로 등록하지 않습니다.
 
 ```sh
-python scripts/reversible_file.py prepare-result-xlsx A/masked.xlsx --mapping /private/vault/JOB_A.age --output REVIEW-A.xlsx
-python scripts/reversible_file.py prepare-result-xlsx B/masked.xlsx --mapping /private/vault/JOB_B.age --output REVIEW-B.xlsx
+python scripts/privacy.py prepare-result-xlsx A/masked.xlsx --mapping /private/vault/JOB_A.age --output REVIEW-A.xlsx
+python scripts/privacy.py prepare-result-xlsx B/masked.xlsx --mapping /private/vault/JOB_B.age --output REVIEW-B.xlsx
 # 두 파일에는 실정보를 넣지 말고 합성 응답을 로컬에서 준비.
 python scripts/privacy.py plan-result RESULT.xlsx --pair A/masked.xlsx /private/vault/JOB_A.age --pair B/masked.xlsx /private/vault/JOB_B.age
 python scripts/privacy.py restore-result RESULT.xlsx --pair A/masked.xlsx /private/vault/JOB_A.age --pair B/masked.xlsx /private/vault/JOB_B.age --approval-digest PLAN_DIGEST --output NEW_LOCAL_RESULT.xlsx --confirm-local-restore
@@ -34,6 +34,12 @@ python scripts/privacy.py restore-result RESULT.xlsx --pair A/masked.xlsx /priva
 `PLAN_DIGEST`는 위 검토에서 나온 승인 대상의 해시입니다. 내용이 바뀌면 다시 검토합니다. 기본값으로 모델에 키를 맡기거나, 가리기 직후 복원을 예약하거나, 결과를 자동 전송하지 않습니다. **`restore`는 이전과 같이 원본 바이트를 복구하는 별도 명령입니다.** 새 결과에 원래 값을 채울 때는 `restore-result`를 사용합니다.
 
 암호화는 타인이 파일 내용을 읽지 못하게 보호하지만, 대조표의 발행자가 신뢰할 만한지는 보장하지 않습니다. 원본 가리기에서 직접 발급해 보관한 것만 사용합니다. 복원 대상 자체가 민감한 파일이므로 승인된 로컬 폴더에 직접 저장하고 별도 권한 승인 없이 이동하거나 공유하지 않습니다.
+
+## 원본 통합문서를 대응표에 넣지 않기 (선택 사항)
+
+엑셀의 편집 결과만 복원할 때 `python scripts/privacy.py mask INPUT.xlsx --output-dir REVIEW --layout columns --xlsx-result-only`를 사용합니다. 대응표에는 개별 토큰을 되돌릴 값과 대응 검증 정보만 암호화해 보관하며, 원본 통합문서 전체는 넣지 않습니다. 대응표 자체는 여전히 민감하므로 로컬 금고 밖으로 보내지 않습니다.
+
+이 모드에서 `check-pair`의 `exact_original_verified`는 `false`입니다. 원본 그대로의 복구가 필요하면 원본을 별도로 보관하거나, 기존 방식대로 옵션 없이 마스킹하세요. 결과 전용 대응표는 `restore`가 거부하고, `prepare-result-xlsx` → `plan-result` → `restore-result` 에서만 사용합니다. 토큰의 원래 열과 행 식별자 검증 및 사람의 로컬 복원 승인은 동일합니다.
 
 ## 에이전트에 맡기는 경우
 

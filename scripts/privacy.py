@@ -6,7 +6,7 @@ import sys
 
 FILE_COMMANDS = (
     "setup-local-keys", "setup-local-audit", "mask", "mask-prompt", "check-pair", "restore",
-    "plan-result", "restore-result",
+    "prepare-result-xlsx", "plan-result", "restore-result",
 )
 USAGE = """Usage: python scripts/privacy.py [--strict-linux-isolation] COMMAND [ARGS]
 
@@ -16,6 +16,7 @@ USAGE = """Usage: python scripts/privacy.py [--strict-linux-isolation] COMMAND [
   mask-prompt          Create a local TXT prompt review copy without interpreting the task
   check-pair           Check a review copy and its encrypted mapping
   restore              Restore the original after explicit confirmation
+  prepare-result-xlsx  Create a local review copy with bound row identifiers
   plan-result          Verify an edited result and generate its approval digest
   restore-result       Restore an edited result with its reviewed digest
 

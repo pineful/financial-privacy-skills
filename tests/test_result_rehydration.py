@@ -278,6 +278,86 @@ class ResultCLI(unittest.TestCase):
         b[1].write_bytes(damaged)
         self.call('check-pair',*b,ok=False)
 
+    def test_result_only_xlsx_public_cli_omits_original_and_keeps_binding(self):
+        def cli(*args, code=0):
+            p = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'privacy.py'), *map(str,args)],
+                               capture_output=True, env=self.env, timeout=45)
+            diagnostic = (p.stdout+p.stderr).decode('utf-8', errors='replace')
+            self.assertEqual(p.returncode, code, diagnostic)
+            for private in (*SYNTHETIC, 'ORIGINAL-WORKBOOK-METADATA', 'AGE-SECRET-KEY-'):
+                self.assertNotIn(private, diagnostic)
+            return json.loads(p.stdout) if not code else diagnostic
+
+        source = self.p / 'source.xlsx'
+        w = Workbook()
+        w.properties.creator = 'ORIGINAL-WORKBOOK-METADATA'
+        w.active.append(['계좌번호', '상태'])
+        w.active.append([SYNTHETIC[0], '접수'])
+        w.save(source)
+        w.close()
+
+        def pair(label, *flags):
+            target = self.p / label
+            report = cli('mask',source,'--output-dir',target,'--layout','columns',*flags)
+            return ((target / 'masked.xlsx', self.p / 'keys' / 'financial-privacy' /
+                     'mappings' / report['mapping']), report)
+
+        minimal, report = pair('result-only', '--xlsx-result-only')
+        legacy, _ = pair('default')
+        self.assertEqual(report['workbook_recovery'], 'EDITED_RESULT_ONLY')
+        out = subprocess.run(['age','--decrypt','--identity',str(self.p/'keys'/'financial-privacy'/'identity.agekey')],
+                             input=minimal[1].read_bytes(), capture_output=True, check=True, env=self.env, timeout=45)
+        receipt = json.loads(out.stdout)
+        self.assertEqual(set(receipt), {'format','job','suffix','masked_sha256','slots'})
+        self.assertNotIn(b'ORIGINAL-WORKBOOK-METADATA', out.stdout)
+        del receipt, out
+        verified = cli('check-pair', *minimal)
+        self.assertFalse(verified['exact_original_verified'])
+        self.assertEqual(verified['edited_result'], 'PAIR_ELIGIBLE')
+        self.assertTrue(cli('check-pair', *legacy)['exact_original_verified'])
+        target = self.p / 'exact.xlsx'
+        exact = ('--output', target, '--confirm-local-restore')
+        self.assertIn('E19', cli('restore', *minimal, *exact, code=2))
+        self.assertFalse(target.exists())
+        cli('restore', *legacy, *exact)
+        self.assertEqual(target.read_bytes(),source.read_bytes())
+        cli('check-pair', minimal[0], legacy[1], code=2)
+
+        tampered = self.p / 'damaged-masked.xlsx'
+        tampered.write_bytes(minimal[0].read_bytes()+b'changed')
+        cli('check-pair', tampered, minimal[1], code=2)
+        damaged = self.p / 'damaged.age'
+        ciphertext = bytearray(minimal[1].read_bytes())
+        ciphertext[-2] ^= 1
+        damaged.write_bytes(ciphertext)
+        cli('check-pair', minimal[0], damaged, code=2)
+
+        tagged = self.p / 'delivery.xlsx'
+        cli('prepare-result-xlsx',minimal[0],'--mapping',minimal[1],'--output',tagged)
+        edited = self.p / 'edited.xlsx'
+        result = self.p / 'result.xlsx'
+        w = load_workbook(tagged)
+        try:
+            sheet = w.active
+            sheet['B2'] = '검토'
+            sheet['A1'] = '잘못된 열'
+            w.save(edited)
+            paired = ('--pair', *minimal)
+            cli('plan-result',edited,*paired,code=2)
+            sheet['A1'] = '계좌번호'
+            w.save(edited)
+        finally:
+            w.close()
+        plan = cli('plan-result',edited,*paired)
+        cli('restore-result',edited,*paired,'--approval-digest',plan['approval_digest'],
+            '--output',result,'--confirm-local-restore')
+        w = load_workbook(result)
+        try:
+            self.assertEqual(list(w.active.values),[('계좌번호','상태'),(SYNTHETIC[0],'검토')])
+            self.assertNotEqual(w.properties.creator, 'ORIGINAL-WORKBOOK-METADATA')
+        finally:
+            w.close()
+
     def test_edited_xlsx_two_maps_new_layout_and_literal_formula_value(self):
         a,at,ar = self.workbook_pair('book-a','='+SYNTHETIC[2]+'()')
         b,bt,br = self.workbook_pair('book-b',SYNTHETIC[1])

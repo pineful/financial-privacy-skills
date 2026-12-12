@@ -21,7 +21,9 @@ TOKEN_END=r'(?=\Z|[^\w])'
 TOKEN_END_RE=re.compile(TOKEN_END)
 PARTICLE_BASE=r'(?:으로부터|에게서|한테서|으로서|으로써|로부터|에게|한테|께서|에서|으로|로서|로써|보다|처럼|하고|이랑|랑|에게로|한테로|께|에|로|와|과|의)'
 PARTICLE_FOCUS=r'(?:부터|까지|조차|마저|이야|밖에|은|는|이|가|을|를|도|만|요)'
-ATTACHED_END=rf'(?={TOKEN_END}|(?:{PARTICLE_BASE}{PARTICLE_FOCUS}{{0,2}}|{PARTICLE_FOCUS}{{1,2}}|입니다|이었다|이다){TOKEN_END})'
+# Copula stem plus common endings, matched only through a complete boundary.
+COPULA=r'(?:이(?:다|고|며|면|니|므로|라서|라는|라고|어서|었다|었고|었으며|었다면)|인(?:데|지)|입(?:니다|니까))'
+ATTACHED_END=rf'(?={TOKEN_END}|(?:{PARTICLE_BASE}{PARTICLE_FOCUS}{{0,2}}|{PARTICLE_FOCUS}{{1,2}}|{COPULA}){TOKEN_END})'
 HONORIFICS='과장|차장|부장|팀장|실장|지점장|대리|사원|본부장|대표|이사|회장|상무|전무'
 SURNAMES='남궁|황보|제갈|선우|독고|서문|사공|[김이박최정강조윤장임한오서신권황안송유홍전고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용봉]'
 NOT_PERSON={'공지가','신한은행','우리은행','한국은행','자료','은행','서류','고객','해당','상담','상담고객','직원','팀원','사업자','담당자','관리자',
@@ -29,7 +31,21 @@ NOT_PERSON={'공지가','신한은행','우리은행','한국은행','자료','�
             '파일','시스템','업체','당사','우리','신한','은행','그분','손님','모두','다리','신규','연체','기존','우수','일반','휴면','잠재','법인','개인','중요','주요',
             '해외','국내','방문','가망','불만','해지','미납','정상','장기','등록','미등록','신청','가입','첫','전체','신용',
             '관련','보유','실명','명의','거래처','민원','관심','내부','외부','VIP','리스크','결제','거래','상환','승인','자동','변경','재등록','재방문','재가입','해당자','계약','보험','신규가입'}
-CUSTOMER_DESCRIPTORS={'한도','구매','주택','편의','소액','모바일','박람회','주부','신혼','고령','우대','노인','기업','김장','연금'}
+# '고객' is a role, not a reliable name indicator. These generic categories
+# are negative evidence only in that context, not a global exclusion of names.
+# Reuse the product taxonomy in labelled metadata instead of maintaining a
+# second independent list of product names.
+GENERAL_PRODUCTS=frozenset({
+    '예금','적금','대출','카드','펀드','외화','신탁','청약','연금','연금저축','외화예금',
+    '정기예금','정기적금','보통예금','자유적금','주택담보대출','신용대출','전세자금대출',
+    '체크카드','연금펀드','직장인대출','주택청약','보험','외화적금',
+})
+CUSTOMER_CATEGORIES=GENERAL_PRODUCTS | frozenset({
+    # Product/channel, lifecycle, population and purpose descriptors.
+    '한도','구매','주택','편의','소액','모바일','박람회','우대','기업','김장',
+    '주부','신혼','고령','노인','청년','학생','외국','가족','상속','직장','은퇴',
+    '당첨','요청','문의','접수','상담','예약','만기','환불','대기','만족','재상담',
+})
 PERSON_ACTION=r'(?:왔(?:다|습니다|어요)|방문했(?:다|습니다|어요)|전화했(?:다|습니다|어요)|참석했(?:다|습니다|어요)|신청했(?:다|습니다|어요)|서명했(?:다|습니다|어요)|내방했(?:다|습니다|어요))'
 CONTEXT_NAME=re.compile(r'(?<![가-힣])(?P<name>[가-힣]{2,4}?)(?:이가|이는|이도|가|는|도)\s+(?:(?:직접|오늘|어제|먼저)\s+){0,2}'+PERSON_ACTION+r'(?![가-힣])')
 TITLE=re.compile(r'(?<![가-힣])(?:'+SURNAMES+r')[ \t]+(?:'+HONORIFICS+r')(?:님)?(?=$|[^가-힣]|(?:이|가|은|는|과|도|에게|을|를)(?:\b|[^가-힣]))')
@@ -67,13 +83,14 @@ DOB=re.compile(r'(?<!\d)(?P<y>(?:19|20)\d{2})(?:년\s*|\s*[./-]\s*)(?P<m>\d{1,2}
 # Korean resident/foreigner number candidates: calendar shape, not identity validation.
 ID_SEPARATOR=r'[-‐‑‒–−.]'
 KOREAN_ID=re.compile(r'(?<![0-9])(?P<dob>[0-9]{6})(?:[ \t]*'+ID_SEPARATOR+r'[ \t]*|[ \t]+)?(?P<code>[0-9])[0-9]{6}(?![0-9])')
+# Conventional long/short labels, allowing horizontal spacing only.
+ID_LABEL=r'(?:주민|외국인)(?:[ \t]*등록)?[ \t]*번호'
 KOREAN_ID_LABELED=re.compile(
-    r'(?:주민\s*등록\s*번호|외국인\s*등록\s*번호|주민번호|외국인번호)[ \t]*[:：=]?[ \t]*'
+    r'(?<![\w])'+ID_LABEL+r'[ \t]*[:：=]?[ \t]*'
     r'(?P<value>[0-9]{6}(?:[ \t]*'+ID_SEPARATOR+r'[ \t]*)?[0-9*xX●•]{7})(?![0-9*xX●•])')
 KOREAN_ID_COMPONENT=re.compile(
-    r'(?<![\w])(?:주민[ \t]*등록[ \t]*번호|외국인[ \t]*등록[ \t]*번호|주민번호|외국인번호)'
-    r'[ \t]*(?:앞[ \t]*자리[ \t]*[:：=][ \t]*(?P<front>[0-9]{6})'
-    r'|(?:뒤|뒷)[ \t]*자리[ \t]*[:：=][ \t]*(?P<back>[0-9*xX●•]{7}))'+ATTACHED_END)
+    r'(?<![\w])'+ID_LABEL+r'[ \t]*(?P<part>앞|뒤|뒷)[ \t]*자리'
+    r'(?:[ \t]*[:：=][ \t]*|[ \t]+)(?P<value>[0-9*xX●•]{6,7})'+ATTACHED_END)
 
 LABELED_PERSON=re.compile(
     r'(?:고객명|성명|담당자명|수신인|예금주|계약자명)[ \t]*[:：=][ \t]*'
@@ -92,9 +109,13 @@ INTL_MOBILE = re.compile(r'(?<![0-9])\+82[ \t.\-]*(?:\(0\)[ \t.\-]*)?1[016789][ 
 PERSON_HONOR = re.compile(
     r'(?<![\w])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?|[가-힣]{2}(?=[ \t]+고객))'
     r'(?P<gap>[ \t]*)(?P<honor>고객(?:님)?|씨|님|\([0-9]{1,3}세\))'+ATTACHED_END)
+def customer_category(match):
+    return match['honor'].startswith('고객') and match['name'] in CUSTOMER_CATEGORIES
+
+
 def uncertain_customer_name(match):
     return (len(match['name']) == 2 and match['honor'].startswith('고객')
-            and match['name'] not in NOT_PERSON | CUSTOMER_DESCRIPTORS)
+            and match['name'] not in NOT_PERSON and not customer_category(match))
 
 
 def count_uncertain_customer_names(text):
@@ -106,16 +127,24 @@ FULL_TITLE = re.compile(
     r'(?:님)?'+ATTACHED_END)
 NAME_WORD=r"[A-Z](?:[a-z]{1,29}(?:[-'’][A-Z]?[a-z]{1,29})?|['’][A-Z]?[a-z]{1,29})"
 ENGLISH_NAME=rf'(?P<name>{NAME_WORD}[ \t]+{NAME_WORD})'
+TITLED_ENGLISH_NAME=rf'(?P<name>{NAME_WORD}(?:[ \t]+{NAME_WORD}){{1,2}})'
 ENGLISH_HONOR=r'(?:고객(?:님)?|님|씨)'
 ENGLISH_PERSON = re.compile(
-    r'(?<![\w])(?:[Cc]ustomer[ \t]+|고객[ \t]+|(?:[Mm][rs]|[Mm]s|[Dd]r)\.[ \t]+|'
-    r'(?:[Ff]ull [Nn]ame|[Cc]ustomer [Nn]ame)[ \t]*[:=][ \t]*)'
+    r'(?<![\w])(?:[Cc]ustomer[ \t]+|고객[ \t]+)'
     + ENGLISH_NAME + rf'(?:[ \t]*{ENGLISH_HONOR})?' + ATTACHED_END)
+ENGLISH_PERSON_EXPLICIT = re.compile(
+    r'(?<![\w])(?:(?i:Mr|Mrs|Ms|Dr)\.[ \t]+|(?i:Miss)[ \t]+|'
+    r'(?i:Full[ \t]+Name|Customer[ \t]+Name)[ \t]*[:：=][ \t]*)'
+    + TITLED_ENGLISH_NAME + rf'(?:[ \t]*{ENGLISH_HONOR})?' + ATTACHED_END)
 ENGLISH_PERSON_HONOR = re.compile(
     r'(?<![\w])'+ENGLISH_NAME+rf'[ \t]*{ENGLISH_HONOR}'+ATTACHED_END)
 ENGLISH_PERSON_ACTION = re.compile(
-    r'(?<![\w])'+ENGLISH_NAME+r'[ \t]+(?:called|visited|signed|replied|phoned|requested a callback)\b')
-ENGLISH_GENERIC = {'Service Center','Support Team','Success Team','Help Desk','Support Center','Sales Team'}
+    r'(?<![\w])'+ENGLISH_NAME+r'[ \t]+(?:called|visited|signed|replied|phoned|emailed|asked|requested a callback)\b')
+ENGLISH_ORG_HEADS=frozenset({
+    'center','centre','team','desk','group','division','department','office','services','bank','committee','corporation','company','university','institute','foundation',
+})
+def english_org_name(name):
+    return name.rsplit(None, 1)[-1].casefold() in ENGLISH_ORG_HEADS
 
 BARE_PASSPORT = re.compile(r'(?<![A-Za-z0-9_])[A-Z](?:[0-9]{3}[A-Z][0-9]{4}|[0-9]{8})(?![A-Za-z0-9_])')
 BUSINESS_LABELED = re.compile(
@@ -123,7 +152,8 @@ BUSINESS_LABELED = re.compile(
     r'(?P<value>[0-9]{3}(?:[ \t]*'+DASH+r'[ \t]*)?[0-9]{2}(?:[ \t]*'+DASH+r'[ \t]*)?[0-9]{5})(?![0-9])')
 TEN_DIGITS = re.compile(r'(?<![0-9A-Za-z_])[0-9]{10}(?![0-9A-Za-z_])')
 COMPACT_ACCOUNT = re.compile(r'(?<![0-9A-Za-z_.,])(?:[0-9]{12}|[0-9]{14})(?![0-9A-Za-z_]|[.,][0-9])')
-LOG_TIME_HINT = re.compile(r'(?:로그|시각|일시|타임스탬프|timestamp|log time)[ \t]*[:：=]?[ \t]*$',re.I)
+LOG_TIME_HINT = re.compile(
+    r'(?<![\w])(?:로그|시각|일시|타임스탬프|처리|처리[ \t]*시각|timestamp|log time)[ \t]*[:：=]?[ \t]*$',re.I)
 def compact_log_time(text, match):
     v = match[0]
     return (len(v) == 14 and
@@ -148,7 +178,8 @@ UNIT_START=r'(?<![\w])'
 UNIT_NUMBER=r'[0-9]{1,5}[ \t]*호'
 UNIT=re.compile(UNIT_START+UNIT_NUMBER+ATTACHED_END)
 UNIT_DASH=re.compile(UNIT_START+r'[0-9]{1,5}'+GAP+DASH+GAP+UNIT_NUMBER+ATTACHED_END)
-ADDRESS_HINT=re.compile(r'(?<![\w])(?:주소|소재지|거주지|배송지|사업장|동[ \t·-]*호수|ADDRESS)[ \t]*[:：=]',re.I)
+ADDRESS_HINT=re.compile(r'(?<![\w])(?:(?:도로명|지번)?주소|소재지|거주지|배송지|자택|사업장|동[ \t·-]*호수|ADDRESS)[ \t]*[:：=]',re.I)
+OFFICE_UNIT_HINT=re.compile(r'(?<![\w])(?:본점|본사|지점|영업점|출장소)[ \t]+$')
 # Unlabeled locality-only strings require a district plus a neighborhood; a
 # lone “샘플동” is too ambiguous. Labeled fields in text use the same rule
 # family and explicit key/value fields receive additional structural handling.
@@ -189,14 +220,18 @@ def local_candidates(text, *, mask_amounts=False):
     for m in TITLE.finditer(text):add(m,'PERSON_TITLE')
     for m in FULL_TITLE.finditer(text):
         if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
-    for rule in (ENGLISH_PERSON, ENGLISH_PERSON_HONOR, ENGLISH_PERSON_ACTION):
+    for rule in (ENGLISH_PERSON_EXPLICIT, ENGLISH_PERSON, ENGLISH_PERSON_HONOR, ENGLISH_PERSON_ACTION):
         for m in rule.finditer(text):
-            if m['name'] not in ENGLISH_GENERIC:add(m,'PERSON_CONTEXT','name')
+            if rule is ENGLISH_PERSON_EXPLICIT or not english_org_name(m['name']):
+                add(m,'PERSON_CONTEXT','name')
     for m in LABELED_PERSON.finditer(text):
         if m['name'] not in NOT_PERSON | NON_NAME_FIELD_VALUE:add(m,'PERSON_CONTEXT','name')
     for m in KOREAN_ID_LABELED.finditer(text):add(m,'KOREAN_ID_CANDIDATE','value')
     for m in KOREAN_ID_COMPONENT.finditer(text):
-        add(m,'KOREAN_ID_CANDIDATE','front' if m['front'] is not None else 'back')
+        front=m['part']=='앞'
+        if (front and m['value'].isascii() and m['value'].isdigit() and len(m['value'])==6
+                or not front and len(m['value'])==7):
+            add(m,'KOREAN_ID_CANDIDATE','value')
     for m in KOREAN_ID.finditer(text):
         d=m['dob']
         century=1800 if m['code'] in '09' else 2000 if m['code'] in '3478' else 1900
@@ -208,7 +243,7 @@ def local_candidates(text, *, mask_amounts=False):
     for m in PERSON_SUBJECT.finditer(text):
         if m['name'] not in NOT_PERSON:add(m,'PERSON_CONTEXT','name')
     for m in PERSON_HONOR.finditer(text):
-        if m['name'] not in NOT_PERSON and not (m['honor'].startswith('고객') and m['name'] in CUSTOMER_DESCRIPTORS):
+        if m['name'] not in NOT_PERSON and not customer_category(m):
             add(m,'AMBIGUOUS_PERSON_CANDIDATE' if uncertain_customer_name(m) else 'PERSON_CONTEXT','name')
     for m in INTL_MOBILE.finditer(text):add(m,'PHONE')
     for m in PASSPORT.finditer(text):add(m,'GOVERNMENT_ID_CANDIDATE','value')
@@ -240,7 +275,7 @@ def local_candidates(text, *, mask_amounts=False):
         if not document_value(m) and 10 <= sum(map(len,digits)) <= 16 and len(set(digits)) > 1:
             add(m,'ACCOUNT_CANDIDATE')
     for m in CARD_DIGITS.finditer(text):
-        if len(set(m[0])) > 1 and luhn(m[0]):add(m,'CARD_CANDIDATE')
+        if len(set(m[0])) > 1 and luhn(m[0]) and not compact_log_time(text,m):add(m,'CARD_CANDIDATE')
     for m in ACCOUNT_LABELED.finditer(text):add(m,'ACCOUNT_CANDIDATE','value')
     for m in CARD_LABELED.finditer(text):
         if 13 <= sum('0' <= ch <= '9' for ch in m['value']) <= 19:
@@ -269,6 +304,10 @@ def local_candidates(text, *, mask_amounts=False):
     for m in unit_pairs:
         # Preserve legacy masking of a preceding complex label for a plain
         # token boundary. Do not swallow a prose word before particle forms.
+        start=m.start('unit')
+        before=text[max(text.rfind('\n',0,start)+1,start-120):start]
+        if OFFICE_UNIT_HINT.search(before) and not ADDRESS_HINT.search(before):
+            continue
         span = 0 if TOKEN_END_RE.match(text,m.end()) else 'unit'
         add(m,'ADDRESS_CANDIDATE',span)
     unit_shapes = sorted([m.span('unit') for m in unit_pairs]
