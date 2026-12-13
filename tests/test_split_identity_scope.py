@@ -2,18 +2,89 @@
 import io
 from itertools import product
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from ko_text_review import local_candidates
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes
+from identity_residual_review import UnresolvedIdentity, candidate_fragments, require_covered
 
 
 class SplitIdentityScope(unittest.TestCase):
     def terms(self, s):
         return {s[a:b] for a,b,kind in local_candidates(s)
                 if kind == 'KOREAN_ID_CANDIDATE'}
+
+    def test_unfamiliar_phrasing_is_safe_or_held_never_a_partial_copy(self):
+        # Unfamiliar pseudo-field titles are deliberately unrelated to
+        # Korean position words. Only record ownership and number width count.
+        for i,(record,(left,right),(opening,closing),sep) in enumerate(product(
+            ('주민 번호','주민등록','RRN','외국인등록번호','실명번호'),
+            (('코드 묶음 가','나머지 묶음 나'),('가람처리번호','실험구획')),
+            (('[',']'),('「','」'),('"','"'),('','')),
+            (' / ', ' (임시 분류)\r\n- ', ' ｜ '),
+        )):
+            front,back=f'9913{i%90:02}',f'7{i:06}'
+            s=f'{record}: {left} {opening}{front}{closing}{sep}{right} {opening}{back}{closing}'
+            with self.subTest(record=record,style=i):
+                self.assertEqual([s[a:b] for a,b in candidate_fragments(s)], [front,back])
+                try:
+                    masked, mapping = make_mask(s.encode(),'.txt','auto',prompt=True)
+                except UnresolvedIdentity:
+                    continue
+                self.assertNotIn(front.encode(),masked)
+                self.assertNotIn(back.encode(),masked)
+                self.assertEqual(restore_bytes(masked,mapping),s.encode())
+
+    def test_separate_owner_does_not_trigger_identity_hold(self):
+        front, back = '991357', '7000049'
+        for owner,templ in product(
+            ('카드','계좌','가입이 아닌 회원번호','사번','법인등록번호',
+             '가맹점번호','송장','거래번호','쿠폰번호'),
+            ('; {owner} 뒷자리 ', ' ｜ {owner} ｜ ', '\r\n{owner}: '),
+        ):
+            phrase=f'주민번호 앞 {front}'+templ.format(owner=owner)+back
+            with self.subTest(owner=owner,templ=templ):
+                self.assertEqual([phrase[a:b] for a,b in candidate_fragments(phrase)],[front])
+        for phrase in (f'주민등록증 신청 업무: {front}',f'앞자리 {front} 뒤 {back}',
+                       f'주민번호 확인\n\n접수 자료 {front}'):
+            self.assertEqual(list(candidate_fragments(phrase)),[])
+        s=f'주민번호 비정형 {front} / {back}'
+        a,b=list(candidate_fragments(s))[0]
+        with self.assertRaises(UnresolvedIdentity):
+            require_covered(s,[(a,b-1,False)])
+
+    def test_cli_holds_uncovered_id_without_files_or_secret_diagnostics(self):
+        from openpyxl import Workbook
+        CLI=Path(__file__).resolve().parents[1]/'scripts'/'privacy.py'
+        with tempfile.TemporaryDirectory() as path:
+            root=Path(path).resolve()
+            value='RRN 샘플 [991357], 끝쪽 「7000049」'
+            for cmd,suffix in (('mask','.txt'),('mask-prompt','.txt'),('mask','.xlsx')):
+                with self.subTest(cmd=cmd,suffix=suffix):
+                    p=root/('SOURCE_CANARY'+suffix)
+                    if suffix=='.xlsx':
+                        wb=Workbook()
+                        wb.active.append(['상담메모'])
+                        wb.active.append([value])
+                        wb.save(p)
+                        wb.close()
+                    else:
+                        p.write_text('자료 안내\n'+value,encoding='utf-8')
+                    out=root/('absent-'+cmd+suffix)
+                    options=('--review-note-spans',) if suffix=='.xlsx' else ()
+                    r=subprocess.run([sys.executable,str(CLI),cmd,str(p),'--output-dir',str(out),*options],
+                                     capture_output=True,timeout=30)
+                    self.assertEqual(r.returncode,2)
+                    self.assertIn(b'E22:',r.stderr)
+                    self.assertIn(b'line',r.stderr)
+                    for secret in ('991357','7000049','SOURCE_CANARY',str(root)):
+                        self.assertNotIn(secret.encode(),r.stderr+r.stdout)
+                    self.assertFalse(r.stdout or out.exists())
+                    self.assertFalse(list(root.rglob('*.age')))
 
     def test_explicit_scope_binds_each_semantic_part_with_complete_width(self):
         for label in ('주민번호','주민 등록 번호','외국인 번호'):

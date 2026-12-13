@@ -22,6 +22,7 @@ import tempfile
 from types import SimpleNamespace
 
 from customer_label_review import CustomerLabelReview
+from identity_residual_review import UnresolvedIdentity, require_covered
 from ko_text_review import AMOUNT_FIELD, DOCUMENT_ID, GENERAL_PRODUCTS, count_uncertain_customer_names, local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
 from structured_review import field, normalize
@@ -502,7 +503,10 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
         if customer_review.preview:
             return plan
         hits.extend(names)
-    hits=merged_hits([(a+bom,b+bom,q) for a,b,q in hits])
+    hits=merged_hits(hits)
+    if suffix in ('.txt','.md','.markdown'):
+        require_covered(s,hits)
+    hits=[(a+bom,b+bom,q) for a,b,q in hits]
     if not hits and suffix in {'.txt','.md','.markdown'} and customer_review is None and count_uncertain_customer_names(s):
         raise ValueError('ambiguous short customer labels')
     if not hits or len(hits)>MAX_SLOTS:
@@ -560,6 +564,7 @@ def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_s
                 hits = merged_hits(hits+names)
             if customer_review.preview:
                 return ""
+        require_covered(text,hits,location)
         for a, b, _ in hits:
             parts.extend((text[pos:a], token(text[a:b])))
             pos = b
@@ -571,7 +576,7 @@ def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_s
         return result
 
     masked = project_xlsx(raw, cell, layout=layout, redact_value=token, collect_values=collect, keep_amount=None if mask_amounts else is_plain_amount,
-                          selective_notes=review_note_spans, with_coordinates=customer_review is not None)
+                          selective_notes=review_note_spans, with_coordinates=True)
     if customer_review is not None:
         plan = customer_review.finish()
         if customer_review.preview:
@@ -1084,6 +1089,12 @@ def main():
         return 2
     except FileExistsError:
         print('BLOCKED_REVIEW_REQUIRED E11: the output already exists; choose a new output.',file=sys.stderr)
+        return 2
+    except UnresolvedIdentity as exc:
+        cell = '' if exc.cell is None else 'sheet %d, row %d, column %d; ' % exc.cell
+        print('BLOCKED_REVIEW_REQUIRED E22: possible ID fragment at '
+              f'{cell}line {exc.line}, column {exc.column}. Review locally; no copy or mapping created.',
+              file=sys.stderr)
         return 2
     except (FileNotFoundError,UnicodeDecodeError,ValueError) as exc:
         if isinstance(exc,FileNotFoundError):

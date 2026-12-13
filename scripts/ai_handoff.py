@@ -20,6 +20,7 @@ from result_rehydration import (
 )
 from reversible_xlsx import _set_output
 from ko_text_review import uncertain_customer_name_spans
+from identity_residual_review import require_covered
 
 
 MAX_BYTES = 1024 * 1024
@@ -152,6 +153,7 @@ def dispatch(handoff, approved_digest, active_destination, send, *, full_input_b
         raise ValueError('outbound bytes not approved')
     if json.loads(handoff.outbound)['destination'] != active_destination:
         raise ValueError('AI destination changed')
+    require_covered(json.loads(handoff.outbound)['prompt'])
     # Review is independent from byte approval. Derive it again from what
     # will actually be sent, never from an exit code or a stale mask receipt.
     # The trusted local reviewer can attest exact positions as business terms.

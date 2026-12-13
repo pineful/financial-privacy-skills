@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an independent, fail-closed check for uncovered Korean ID fragments near an explicit record label. Report only local coordinates; block output and independently reject the affected staged AI prompt before transport.
+
 - Recognize more width-checked front/back Korean ID components inside a bounded labelled record (including inline tables, explicitly wrapped values, and real-name identifier labels), without joining unrelated fields.
 - Show one-based local line/column and review numbers for ambiguous customer labels; keep the exact source-bound approval and no-output-on-ambiguity rules.
 

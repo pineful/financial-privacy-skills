@@ -176,3 +176,12 @@ class AITest(unittest.TestCase):
         bad_pairs=[(self.pairs[0][0],self.pairs[1][1])]
         with patch.dict(os.environ,self.env),self.assertRaisesRegex(ValueError,'mismatched'):
             prepare_pairs(PROMPT,DEST,bad_pairs,POLICY)
+
+    def test_approved_bytes_with_uncovered_id_never_reach_receiver(self):
+        prompt='RRN sample left [991357] and residual 「7000049」. 표의 열을 맞춰줘.'
+        with patch.dict(os.environ,self.env):
+            ticket=prepare_pairs(prompt,DEST,self.pairs,POLICY)
+        calls=[]
+        with self.assertRaisesRegex(ValueError,'unresolved identity fragment'):
+            dispatch(ticket,ticket.approval_digest,DEST,calls.append,full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(calls,[])
