@@ -92,6 +92,45 @@ class SplitIdentityScope(unittest.TestCase):
             with self.subTest(uncertain=uncertain):
                 self.assertTrue(list(candidate_fragments('주민번호 '+uncertain)))
 
+    def test_numeric_and_layout_transformations_do_not_remove_protection(self):
+        for label,sep,layout in product(
+            ('SSN','외국인 등록 ID','주민 등록상 번호','신원 확인 No.','주민#'),
+            ('.','_', '－', '・','·','\u200b'),
+            ('{record} 앞 {front}, 뒤 {back}',
+             '{record}\n앞 {front}\n비고: 접수 확인\n\n\n내용 확인\n- 뒤 {back}'),
+        ):
+            front=sep.join(('240','229'))
+            back=sep.join(('7000','049'))
+            record=layout.format(record=label,front=front,back=back)
+            spans=[record[a:b] for a,b in candidate_fragments(record)]
+            actual=''.join(c for p in spans for c in p if c.isdecimal())
+            with self.subTest(label=label,sep=sep,layout=layout):
+                self.assertEqual(actual,'2402297000049')
+        mixed='주민 ID 앞 이4공2이9 뒤 7공0공0사9'
+        self.assertEqual([mixed[a:b] for a,b in candidate_fragments(mixed)],
+                         ['이4공2이9','7공0공0사9'])
+
+    def test_pair_evidence_precedes_weak_exceptions_not_explicit_other_owner(self):
+        for actual in (
+            '신원번호 방문일 240229, 상품코드 7000049',
+            '주민번호 조회번호 7000049, 계약일 240229',
+            '주민번호 앞 240229, 전화 뒷자리 7000049',
+            '생일 240229, 뒷번호 7000049',
+        ):
+            with self.subTest(actual=actual):
+                self.assertEqual({actual[a:b] for a,b in candidate_fragments(actual)},
+                                 {'240229','7000049'})
+        for benign in (
+            '주민번호 확인 (2027－05－30 재방문)',
+            '주민번호 확인 후 한도 4400000원',
+            '주민번호 확인 뒤, 적금 월 460000원',
+            '주민번호 확인 다음\n2. 상품 변경 440000원',
+            '주민번호 확인 후 사번 앞단 240229 뒷단 7000049',
+            '실명확인번호 확인 후 가맹점번호 앞자리 240229 뒷자리 7000049',
+        ):
+            with self.subTest(benign=benign):
+                self.assertEqual(list(candidate_fragments(benign)),[])
+
     def test_cli_holds_uncovered_id_without_files_or_secret_diagnostics(self):
         from openpyxl import Workbook
         CLI=Path(__file__).resolve().parents[1]/'scripts'/'privacy.py'

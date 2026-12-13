@@ -17,12 +17,12 @@ H = r'[^\S\r\n]'
 # Semantic families, rather than a list of complete label spellings. Abbreviations
 # are inherently lexical. Weak mentions (registration certificates, for example)
 # do not by themselves establish a numeric identifier record.
-ID_ROOT = rf'(?:주민(?:{H}*등록|{H}*증)?|외국인(?:{H}*등록)?|신분(?:{H}*증)?|실명(?:{H}*확인)?|개인{H}*식별)'
-ID_HEAD = rf'{ID_ROOT}{H}*(?:번{H}*호|(?ai:no\.?|number))'
-STRONG_PAIR = rf'(?:생년(?:월일)?(?=[^\r\n]{{0,128}}성별{H}*코드)|성별{H}*코드(?=[^\r\n]{{0,128}}생년))'
+ID_ROOT = rf'(?:주민(?:{H}*등록(?:{H}*상)?|{H}*증)?|외국인(?:{H}*등록)?|신분(?:{H}*증)?|(?:실명|신원)(?:{H}*확인)?|개인{H}*식별)'
+ID_HEAD = rf'{ID_ROOT}{H}*(?:번{H}*호|[#＃]|(?ai:id|no\.?|number))'
+STRONG_PAIR = rf'(?:생년(?:월일)?|생일)(?=[^\r\n]{{0,128}}(?:성별{H}*코드|뒷{H}*(?:번호|자리)))'
 RECORD = re.compile(
-    rf'(?<!\w)(?:{ID_HEAD}|주민{H}*등록|주번|(?ai:RRN|resident{H}+(?:id|no\.?|number)))'
-    rf'(?:[은는이가을를])?(?=\W|$)|(?<!\w)주민(?={H}*[:：=])|(?<!\w){STRONG_PAIR}')
+    rf'(?<!\w)(?:{ID_HEAD}|주민{H}*등록|주번|(?ai:RRN|SSN|resident{H}+(?:id|no\.?|number)|social{H}+security(?:{H}+number)?))'
+    rf'(?:[은는이가을를])?(?=\W|$)|(?<!\w)주민(?={H}*[:：=]|{H}+[\d공영일이삼사오육칠팔구])|(?<!\w){STRONG_PAIR}')
 # Only explicit field evidence classifies a different owner. Bare "고객" is
 # never another numeric field; an actual "고객번호" still is.
 OTHER = re.compile(
@@ -32,24 +32,48 @@ OTHER = re.compile(
 TYPED = re.compile(
     rf'(?<!\w)(?:(?P<money>금액|잔액|수수료|예금|대출금|이체{H}*한도|'
     rf'(?:입금|출금|납부|결제|송금){H}*(?:금|한도))|'
-    rf'(?P<time>시각|시간|타임스탬프)|(?P<date>(?:계약|접수|처리|거래|결제|발행){H}*(?:일자|일))|'
+    rf'(?P<time>시각|시간|타임스탬프|(?:상담|업무|수업|회의){H}*(?:시작|종료))|(?P<date>(?:계약|접수|처리|거래|결제|발행|방문|예약|개설){H}*(?:일자|일))|'
     rf'(?P<count>(?:처리|접수|집계|대상|누적|총){H}*건수)|'
-    rf'(?P<code>(?:지점|영업점|부서|기관|상품){H}*코드|조회{H}*번호))'
+    rf'(?P<code>(?:지점|영업점|부서|기관|상품){H}*코드|(?:조회|승인|사원|직원){H}*번호))'
     rf'(?:[은는이가])?{H}*[:：=|｜]?{H}*$')
 UNIT = re.compile(r'(?=[^\S\r\n]*(?:원|KRW)(?=$|[^\w]|(?:을|은|이|에)(?=$|[^\w])))',re.I)
 OTHER_START = re.compile(r'''[\s\[({（【"'|｜,，;；/·-]*''')
 OWNER_TAIL = re.compile(rf'(?:[은는이가])?{H}*(?:[:：=|｜)）\]】]|(?:앞|뒤|뒷|마지막|끝)|\d|(?ai:front|back|last)\b)')
 KOREAN_DIGITS = dict(zip('공일이삼사오육칠팔구영','01234567890'))
 IGNORABLE = r'[\u00ad\u200b-\u200d\u2060\ufeff]'
-ASCII_CHUNK = rf'(?<![A-Za-z_\d*●•])[\d*xX●•](?:{IGNORABLE}*[\d*xX●•])*(?![A-Za-z_\d*●•])'
-SPOKEN_CHUNK = rf'(?<![가-힣])(?:[공영일이삼사오육칠팔구](?:{IGNORABLE}*[공영일이삼사오육칠팔구])*)(?![가-힣])'
-CHUNK = re.compile(rf'{ASCII_CHUNK}|{SPOKEN_CHUNK}')
-JOIN = re.compile(rf'(?:{H}|{IGNORABLE}|[-‐‑‒–—−])+')
+ASCII_CHUNK = rf'(?<![A-Za-z\d*●•])[\d*xX●•](?:{IGNORABLE}*[\d*xX●•])*(?![A-Za-z\d*●•])'
+MIXED_DIGIT = r'[공영일이삼사오육칠팔구\d*xX●•]'
+MIXED_CHUNK = rf'(?<![가-힣A-Za-z\d*●•]){MIXED_DIGIT}(?:{IGNORABLE}*{MIXED_DIGIT})*(?![가-힣A-Za-z\d*●•])'
+CHUNK = re.compile(rf'(?P<calendar>(?<!\d)\d{{4}}[-./－．]\d{{2}}[-./－．]\d{{2}}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}')
 LINE_BREAK = re.compile(r'\r\n|\r|\n')
 CONTINUATION = re.compile(
     rf'''[\s\[({{（【"'|｜•*+-]*(?:(?:고객{H}+)?(?:앞|뒤|뒷|끝|첫|마지막|나머지|전반|후반)|'''
     rf'(?ai:front|back|last)|\d|[공영일이삼사오육칠팔구]{{2}})')
 HEADING = re.compile(r'\s*(?:#{1,6}\s|={3,}\s|---+\s)')
+POSITION_START = re.compile(r'(?:앞|첫|전반|(?ai:front)\b)')
+POSITION_END = re.compile(r'(?:뒤|뒷|끝|나머지|후반|(?ai:back|last)\b)')
+POSITIONAL_TAIL = re.compile(
+    rf'''(?:앞|뒤|뒷|전반|후반|끝)(?:단|쪽|자리|번호|부분)?[은는이가]?{H}*[:：=]?{H}*["'(\[]?{H}*$''')
+
+
+def _joinable(gap):
+    return bool(gap) and all(
+        (c.isspace() and c not in '\r\n') or unicodedata.category(c) in ('Cf','Pd','Pc')
+        or unicodedata.normalize('NFKC',c) in ('.','·','・','−')
+        for c in gap)
+
+
+def _date_shape(number):
+    if len(number) not in (6,8) or not number.isdecimal():
+        return False
+    year,month,day = int(number[:-4]),int(number[-4:-2]),int(number[-2:])
+    for offset in (1900,2000) if len(number)==6 else (0,):
+        try:
+            date(year+offset,month,day)
+            return True
+        except ValueError:
+            pass
+    return False
 
 
 def _logical(raw):
@@ -63,10 +87,20 @@ def _number_groups(text, start, end):
     group = []
     for m in CHUNK.finditer(text,start,end):
         number = _logical(m[0])
-        if group and not JOIN.fullmatch(text,group[-1][1],m.start()):
+        if m.lastgroup == 'calendar' and _date_shape(number):
+            if group:
+                yield group
+                group = []
+            continue
+        if group and not _joinable(text[group[-1][1]:m.start()]):
             yield group
             group = []
-        group.append((m.start(),m.end(),number))
+        if m.lastgroup == 'calendar':
+            # An invalid date presentation does not claim this token.
+            group.extend((m.start()+k,m.start()+k+len(t[0]),_logical(t[0]))
+                         for t in re.finditer(r'\d+',m[0]) for k in (t.start(),))
+        else:
+            group.append((m.start(),m.end(),number))
     if group:
         yield group
 
@@ -94,33 +128,48 @@ def _shapes(group):
         i = max(i+1,stop)
 
 
-def _owned_by_other(prefix, number, text, end):
+def _ownership(prefix, number, text, end):
+    # An explicit unit provides evidence about this value without extending
+    # a money exception to the next value. Positional components still win.
+    if number.isdecimal() and UNIT.match(text,end) and not POSITIONAL_TAIL.search(prefix):
+        return ('money',None)
     typed = TYPED.search(prefix)
     if typed and number.isdecimal():
         if typed.lastgroup == 'money':
-            return UNIT.match(text,end) is not None
+            return (None,None)
         if typed.lastgroup == 'time':
-            return len(number)==6 and int(number[:2])<24 and int(number[2:4])<60 and int(number[4:])<60
-        if typed.lastgroup == 'date' and len(number) in (6,8):
-            try:
-                date(int(number[:-4])+(2000 if len(number)==6 else 0),int(number[-4:-2]),int(number[-2:]))
-            except ValueError:
-                return False
-            return True
-        return typed.lastgroup in ('count','code') and len(number) in (6,7)
+            return ('time',None) if len(number)==6 and int(number[:2])<24 and int(number[2:4])<60 and int(number[4:])<60 else (None,None)
+        if typed.lastgroup == 'date':
+            return ('date',None) if _date_shape(number) else (None,None)
+        return (typed.lastgroup,None) if typed.lastgroup in ('count','code') and len(number) in (6,7) else (None,None)
     owner = None
     for found in OTHER.finditer(prefix):
         owner = found
     if owner is None:
-        return False
+        return (None,None)
     after = prefix[owner.end():]
     before = prefix[max(0,owner.start()-5):owner.start()]
     # A real non-identity owner must be next to this value, not merely
     # mentioned earlier in the record. E.g. "(고객 진술)" isn't a field.
-    return (owner[0].endswith(('번호','식별자')) or bool(OWNER_TAIL.match(after))
+    found = (owner[0].endswith(('번호','식별자')) or bool(OWNER_TAIL.match(after))
             or bool(after and OTHER_START.fullmatch(after))
             or bool(before and not before.isspace() and OTHER_START.fullmatch(before)
                     and OWNER_TAIL.match(after)))
+    if not found:
+        return (None,None)
+    return ('phone' if re.match(r'전화|휴대폰|연락처|(?ai:phone)',owner[0]) else 'other',owner[0])
+
+
+def _pair_needs_review(left,right):
+    front,back=(left,right) if len(left[1])==6 else (right,left)
+    if (len(front[1])!=6 or len(back[1])!=7 or not _date_shape(front[1])
+            or back[1][0] not in '12345678*xX●•'):
+        return False
+    if any(item[3][0] in ('money','count','time','other') for item in (front,back)):
+        return False
+    # A YYMMDD + plausible suffix conflicts with weak date/code exceptions.
+    # A 7-digit value cannot be cleared as a phone's trailing four digits here.
+    return True
 
 
 def _records(text):
@@ -129,18 +178,18 @@ def _records(text):
     for i,m in enumerate(anchors):
         row = bisect_right(beginnings,m.start())-1
         end = beginnings[row+1]
-        # Widen only through structurally plausible continuation lines; this
-        # admits blank lines without claiming unrelated paragraphs or headings.
-        ceiling = min(row+5,len(beginnings)-1)
+        # Search for structural continuations across intervening notes.
+        # An unrelated later heading is a barrier; blank lines aren't proof
+        # of a new record. Limits prevent an unqualified whole-document scope.
+        ceiling = min(row+13,len(beginnings)-1)
         for j in range(row+1,ceiling):
             line = text[beginnings[j]:beginnings[j+1]]
             if HEADING.match(line):
                 break
             if not line.strip():
                 continue
-            if not CONTINUATION.match(line) and j>row+1:
-                break
-            end = beginnings[j+1]
+            if CONTINUATION.match(line) or j==row+1:
+                end = beginnings[j+1]
         if i+1 < len(anchors):
             end = min(end,anchors[i+1].start())
         yield m.end(), end
@@ -150,6 +199,7 @@ def candidate_fragments(text):
     """Yield original numeric chunks, not arbitrary text between them."""
     for start,end in _records(text):
         cursor = start
+        candidates = []
         for group in _number_groups(text,start,end):
             for shape in _shapes(group):
                 a,b = shape[0][0],shape[-1][1]
@@ -157,12 +207,26 @@ def candidate_fragments(text):
                 if not any(c.isdecimal() for c in number):
                     continue
                 owner_start = max(cursor,a-256)
-                if not _owned_by_other(text[owner_start:a],number,text,b):
-                    # Gap characters are not secrets; already masked disjoint
-                    # chunks count as covered without consuming their delimiters.
-                    for lo,hi,_ in shape:
-                        yield lo,hi
+                prefix = text[owner_start:a]
+                owner = _ownership(prefix,number,text,b)
+                if (owner[0] is None and candidates and len(number)==7 and
+                        len(candidates[-1][1])==6 and candidates[-1][3][0]=='other'
+                        and POSITION_START.search(candidates[-1][2]) and POSITION_END.search(prefix)
+                        and not LINE_BREAK.search(prefix)):
+                    # Two explicit components belong to the same named,
+                    # non-ID field when the second does not introduce an owner.
+                    owner = candidates[-1][3]
+                candidates.append((shape,number,prefix,owner))
                 cursor = b
+        contradictory = set()
+        for i,(left,right) in enumerate(zip(candidates,candidates[1:])):
+            if _pair_needs_review(left,right):
+                contradictory.update((i,i+1))
+        for i,(shape,_,_,owner) in enumerate(candidates):
+            if owner[0] is None or i in contradictory:
+                # Gap characters are not secrets. Report original chunks.
+                for lo,hi,_ in shape:
+                    yield lo,hi
 
 
 def require_covered(text, masks=(), cell=None):

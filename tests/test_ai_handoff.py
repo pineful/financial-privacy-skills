@@ -183,6 +183,9 @@ class AITest(unittest.TestCase):
                 'RRN sample left [991357] and residual 「7000049」. 표의 열을 맞춰줘.',
                 '주번\n\n앞 991 357 / 고객 뒷자리 7000 049',
                 '개인 식별 번호: 구구일삼오칠 / 칠공공공공사구',
+                '주민번호 계약일 240229, 조회번호 7000049',
+                'SSN front 240.229 back 7000－049',
+                '주민 ID 앞 이4공2이9 뒤 7공0공0사9',
                 'Resident ID: 99\u200b1357 / 700\u20600049'):
             with patch.dict(os.environ,self.env):
                 ticket=prepare_pairs(prompt,DEST,self.pairs,POLICY)
