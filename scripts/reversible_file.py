@@ -997,8 +997,8 @@ def main():
     ml.add_argument('--xlsx-result-only',action='store_true')
     for mode in (m,mp):
         mode.add_argument('--customer-review-digest',help='Exact digest from local customer label review')
-        mode.add_argument('--confirm-business-at',action='append',default=[],metavar='POSITION')
-        mode.add_argument('--mask-name-at',action='append',default=[],metavar='POSITION')
+        mode.add_argument('--confirm-business-at',action='append',default=[],metavar='NUMBER_OR_POSITION')
+        mode.add_argument('--mask-name-at',action='append',default=[],metavar='NUMBER_OR_POSITION')
     for mode in (m,mp,ml):
         mode.add_argument('--mask-amounts',action='store_true',help='Also mask financial amounts')
     m.add_argument('--xlsx-result-only',action='store_true',

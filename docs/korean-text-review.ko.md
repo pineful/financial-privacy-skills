@@ -26,10 +26,10 @@ python scripts/ko_text_review.py ./synthetic.txt --preview ./review-copy.txt
 
 ```sh
 python scripts/privacy.py review-customer-labels SYNTHETIC.txt --prompt
-python scripts/privacy.py mask-prompt SYNTHETIC.txt --output-dir NEW_LOCAL_DIR --customer-review-digest DIGEST --mask-name-at text:0:2 --confirm-business-at text:12:14
+python scripts/privacy.py mask-prompt SYNTHETIC.txt --output-dir NEW_LOCAL_DIR --customer-review-digest DIGEST --mask-name-at 1 --confirm-business-at 2
 ```
 
-첫 명령은 원문이나 예비 가림본을 내보내지 않고 위치 목록과 확인용 해시만 출력합니다. 두 번째 명령에서 확인한 실제 위치로 예시를 대체하세요. 위치는 시작 0, 끝 미포함인 유니코드 문자 범위입니다. 텍스트는 줄바꿈과 BOM을 포함한 원본 기준(`text:시작:끝`)이고, Excel은 원본의 1부터 시작하는 시트 순번(숨김 포함)·행·열과 셀 안 문자 범위(`xlsx:시트:행:열:시작:끝`)입니다. 확인에 쓰는 원본, 해시와 위치는 로컬에만 두세요.
+첫 명령은 원문이나 예비 가림본 없이 확인용 해시와 위치만 출력합니다. `locations`에서 원본의 줄·열(1부터 시작)을 찾아 직접 읽고, 두 번째 명령에 그 항목의 `number`를 지정하세요. Excel은 시트 순번(숨김 포함)·행·열과 셀 안 줄·열을 따로 표시합니다. 한글이나 탭의 화면 폭과 달리 문자 하나는 한 칸으로 계산합니다. 기존 `text:시작:끝` 및 `xlsx:시트:행:열:시작:끝` 형식도 계속 사용할 수 있습니다. 항목 번호는 이번 검토 결과에서만 유효하며, 같은 항목을 번호와 기존 형식으로 중복 지정할 수 없습니다. 확인에 쓰는 원본, 해시와 위치는 로컬에만 두세요.
 
 - `mask-prompt`를 검토할 때만 `--prompt`를 사용합니다. Excel이나 일반 TXT/MD는 `mask`와 동일한 검토 옵션(레이아웃, 주소 정책, 외부 로컬 위치/용어 파일, 금액, 후보형 메모, Excel 결과 전용)을 지정합니다.
 - 이름이면 `--mask-name-at`, 확실한 업무 표현이면 `--confirm-business-at`를 위치마다 한 번 지정합니다. 같은 단어라도 판단은 해당 위치에만 적용되고, 업무 표현 결정이 기존 탐지 규칙을 해제하지는 않습니다. 검토 위치가 빠졌거나 중복·변경됐거나 입력/검토 설정이 바뀌면 E21로 막습니다. 판단이 어렵다면 가리거나 계속 로컬에 두세요.

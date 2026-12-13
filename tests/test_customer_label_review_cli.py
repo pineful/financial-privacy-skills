@@ -91,6 +91,28 @@ class CustomerLabelCLI(unittest.TestCase):
         src.write_bytes((SOURCE_TEXT+' 변경').encode())  # same candidate positions, different bytes
         self.call('mask-prompt',src,'--output-dir',self.dest,*opts,error='E21')
 
+    def test_numbered_locations_are_source_bound_without_printing_words(self):
+        self.setup_keys()
+        src=self.root/'SOURCE_CANARY.txt'
+        raw=(f'안내 기록\r\n  {NAME} 고객님 연락.\r\n {BUSINESS} 고객에게 안내. 전화 {SECRET}.').encode()
+        src.write_bytes(raw)
+        manifest=self.call('review-customer-labels',src,'--prompt')
+        self.assertEqual(manifest['locations'],[
+            {'number':1,'line':2,'column':3,'length':2},
+            {'number':2,'line':3,'column':2,'length':2},
+        ])
+        args=('mask-prompt',src,'--output-dir',self.dest,'--customer-review-digest',
+              manifest['review_digest'],'--mask-name-at','1','--confirm-business-at','2')
+        self.call(*args,'--confirm-business-at',manifest['positions'][0],error='E21')
+        self.call(*args[:-1],'3',error='E21')
+        src.write_bytes(raw.replace('안내 기록'.encode(),'내부 기록'.encode()))
+        self.call(*args,error='E21')
+        src.write_bytes(raw)
+        self.call(*args)
+        masked=(self.dest/'masked.txt').read_text(encoding='utf-8')
+        self.assertNotIn(NAME,masked)
+        self.assertIn(BUSINESS,masked)
+
     def test_local_context_adds_a_mask_and_is_bound_to_the_review(self):
         self.setup_keys()
         src=self.root / 'SOURCE_CANARY.txt'
@@ -141,6 +163,8 @@ class CustomerLabelCLI(unittest.TestCase):
         manifest=self.call('review-customer-labels',src,'--layout','columns','--xlsx-result-only')
         a,b=manifest['positions']
         self.assertEqual(a,'xlsx:2:3:2:0:2')
+        self.assertEqual(manifest['locations'][0],
+                         {'number':1,'line':1,'column':1,'length':2,'sheet':2,'row':3,'cell_column':2})
         self.assertEqual(b,'xlsx:2:3:2:'+TEXT_POS[1].removeprefix('text:'))
         opts=['--customer-review-digest',manifest['review_digest'],
               '--mask-name-at',a,'--confirm-business-at',b]

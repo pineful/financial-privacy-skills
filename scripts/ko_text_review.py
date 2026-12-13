@@ -93,23 +93,38 @@ KOREAN_ID_LABELED=re.compile(
 # grammar of formatting/connectors before a complementary, explicit field.
 ID_TOPIC=r'(?:은|는|이|가)?'
 # Consume each horizontal whitespace run only once (also on Python 3.10).
-ID_GAP=r'[ \t]*(?![ \t])'
-ID_FIELD_SEP=rf'(?:{ID_GAP}[:：=]{ID_GAP}|[ \t]+)'
-ID_FRONT_FIELD=r'앞(?:[ \t]*(?:(?:6|여섯)[ \t]*)?자리|[ \t]*번호)?'
-ID_BACK_FIELD=r'(?:뒤|뒷)(?:[ \t]*(?:(?:7|일곱)[ \t]*)?자리|[ \t]*번호)?'
+ID_HSPACE=r'[ \t\u00a0\u2000-\u200a\u202f\u205f\u3000]'
+ID_GAP=rf'{ID_HSPACE}*(?!{ID_HSPACE})'
+ID_FIELD_PUNCT=r'[:：=|｜]'
+ID_FIELD_SEP=rf'(?:{ID_GAP}{ID_FIELD_PUNCT}{ID_GAP}|{ID_HSPACE}+)'
 ID_REDACTION=r'[*xX●•]'
+
+
+def _id_component(direction, ordinal, width, word, digits, part):
+    count = rf'(?:{width}|{word}){ID_GAP}'
+    field = (rf'(?:{direction}(?:{ID_GAP}(?:(?:{count})?자리|부분|번호))?'
+             rf'|{ordinal}{ID_GAP}{count}자리)')
+    value = rf'{digits}{{{width}}}'
+    # Parentheses may surround the value, but an opening mark must have
+    # its matching closing mark at the exact width.
+    wrapped = (rf'{ID_GAP}(?:\({ID_GAP}(?={value}{ID_GAP}\))'
+               rf'|（{ID_GAP}(?={value}{ID_GAP}）))')
+    return (rf'{field}{ID_TOPIC}(?:{wrapped}|{ID_FIELD_SEP})(?P<{part}>{value})'
+            rf'(?![0-9]|{ID_REDACTION}|(?:{ID_SEPARATOR}|,)[0-9])'+ATTACHED_END)
+
+
 ID_COMPONENT_VALUE=(
-    rf'(?:{ID_FRONT_FIELD}{ID_TOPIC}{ID_FIELD_SEP}(?P<front>[0-9]{{6}})'
-    rf'|{ID_BACK_FIELD}{ID_TOPIC}{ID_FIELD_SEP}(?P<back>[0-9*xX●•]{{7}}))'
-    rf'(?![0-9]|{ID_REDACTION}|(?:{ID_SEPARATOR}|,)[0-9])'+ATTACHED_END)
+    '(?:'+_id_component('앞','첫',6,'여섯','[0-9]','front')
+    +'|'+_id_component('(?:뒤|뒷)','(?:끝|마지막)',7,'일곱','[0-9*xX●•]','back')+')')
 # A short label is only meaningful immediately before a component (optionally
 # after a list/header separator). Do not change the full-number detection rule.
-ID_SPLIT_LABEL=rf'(?:{ID_LABEL}|(?P<short>주민)(?=[ \t:：=(（/]))'
+ID_RECORD_LABEL=rf'(?:주민|외국인)(?:{ID_GAP}등록)?{ID_GAP}번호|실명{ID_GAP}번호'
+ID_SPLIT_LABEL=rf'(?:{ID_RECORD_LABEL}|(?P<short>주민)(?={ID_HSPACE}|[:：=(（/|｜]))'
 ID_BULLET=r'(?:(?:[-*+•▪◦]|[0-9]{1,2}[.)])[ \t]+)'
 ID_HEADER_END=(
     # A bare heading cannot claim an unrelated line; require punctuation
     # marking an open record, or an actual list item on that next line.
-    rf'{ID_GAP}(?:[:：=/]{ID_GAP}(?:\r?\n{ID_GAP})?'
+    rf'{ID_GAP}(?:(?:{ID_FIELD_PUNCT}|/){ID_GAP}(?:\r?\n{ID_GAP})?'
     rf'|\r?\n{ID_GAP}(?={ID_BULLET}))?'
     rf'{ID_BULLET}?[(（\[【]?{ID_GAP}')
 KOREAN_ID_COMPONENT=re.compile(
@@ -118,7 +133,7 @@ ID_COMPONENT_NEXT=re.compile(ID_COMPONENT_VALUE)
 ID_RECORD_PUNCT=r'[-‐‑‒–—−,，、/|｜·.。;；]'
 # These parenthetical status markers and connectors do not introduce a new
 # field. Arbitrary parenthetical text is not skipped (e.g., "(카드)").
-ID_STATUS=r'(?:확인|검증)(?:[ \t]*완료)?|미확인'
+ID_STATUS=r'(?:확인|검증)(?:[ \t]*완료)?|미확인|본인(?:[ \t]*확인)?'
 ID_STATUS_NOTE=rf'(?:\([ \t]*(?:{ID_STATUS})[ \t]*\)|（[ \t]*(?:{ID_STATUS})[ \t]*）)'
 ID_COMPONENT_JOIN=re.compile(
     rf'(?:{COPULA}{TOKEN_END})?{ID_GAP}[)）\]】]?{ID_GAP}(?:{ID_STATUS_NOTE}{ID_GAP})?'

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Recognize more width-checked front/back Korean ID components inside a bounded labelled record (including inline tables, explicitly wrapped values, and real-name identifier labels), without joining unrelated fields.
+- Show one-based local line/column and review numbers for ambiguous customer labels; keep the exact source-bound approval and no-output-on-ambiguity rules.
+
 - Refine compact identifiers and consultation note review.
 - Add opt-in native age passphrase wrapping for new restore keys and minimal local audit records for explicit restore commands. Existing installations are not migrated.
 

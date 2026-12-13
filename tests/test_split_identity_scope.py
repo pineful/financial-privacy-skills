@@ -42,6 +42,33 @@ class SplitIdentityScope(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertEqual(self.terms(phrase),expected)
 
+    def test_component_notation_dimensions_and_foreign_fields(self):
+        front, back = '991357', '7000049'
+        for heading, fields, layout in product(
+            ('주민 등록 번호', '실명 번호', '외국인등록번호'),
+            (('앞부분','뒤 부분'), ('첫 여섯 자리','마지막 7 자리'),
+             ('앞자리','뒷자리')),
+            ('{h}: {a}({f}) (본인 확인), {b}（{z}）',
+             '| {h} | {b} | {z} | {a} | {f} |',
+             '{h} = {a} {f}\r\n- {b}({z})',
+             '{h}：{a}：{f}\u3000{b}\u202f{z}'),
+        ):
+            sample = layout.format(h=heading,a=fields[0],b=fields[1],f=front,z=back)
+            with self.subTest(sample=sample):
+                self.assertEqual(self.terms(sample), {front,back})
+                raw=sample.encode()
+                masked,mapping=make_mask(raw,'.txt','auto',prompt=True)
+                self.assertNotIn(front.encode(),masked)
+                self.assertNotIn(back.encode(),masked)
+                self.assertEqual(restore_bytes(masked,mapping),raw)
+        for other in ('카드','계좌','사번','문서번호','전화','가입번호','쿠폰번호','접수번호'):
+            with self.subTest(other=other):
+                self.assertEqual(self.terms(f'| 실명번호 | 앞부분 | {front} | {other} | 뒷부분 | {back} |'), {front})
+                self.assertEqual(self.terms(f'실명번호 앞부분({front}) ({other}) 뒷부분({back})'), {front})
+        self.assertEqual(self.terms(f'주민번호: 끝 일곱 자리（{back}）'), {back})
+        self.assertEqual(self.terms(f'주민번호: 끝 여섯 자리 {back}'), set())
+        self.assertEqual(self.terms(f'주민번호: 끝 일곱 자리({back}'), set())
+
     def test_variants_bind_the_same_fields_and_keep_grammar(self):
         for text in (
             '주민번호는 앞자리 000101이고 뒷자리 3******입니다',
