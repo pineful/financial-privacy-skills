@@ -131,6 +131,51 @@ class SplitIdentityScope(unittest.TestCase):
             with self.subTest(benign=benign):
                 self.assertEqual(list(candidate_fragments(benign)),[])
 
+    def test_record_scanning_preserves_original_coordinates_across_width_variants(self):
+        labels = ('Resident No', 'RRN', '외국인 등록 ID', '주민＃')
+        for label,(front,back),form in product(
+            labels, (('280229','7000102'),('２８０．２２９','７０００－１０２')),
+            ('{label} {front} / {back}', '({label}): 前 {front}\n        뒤 {back}'),
+        ):
+            wide = ''.join(chr(ord(c)+0xFEE0) if '!' <= c <= '~' else c for c in label)
+            record = form.format(label=wide,front=front,back=back)
+            spans = list(candidate_fragments(record))
+            with self.subTest(label=label,layout=form):
+                for fragment in (front,back):
+                    lo=record.index(fragment)
+                    digits={i for i in range(lo,lo+len(fragment)) if record[i].isdecimal()}
+                    self.assertTrue(digits <= {i for a,b in spans for i in range(a,b)})
+                with self.assertRaises(UnresolvedIdentity):
+                    require_covered(record)
+
+    def test_whole_value_evidence_beats_weak_labels_without_binding_other_fields(self):
+        # A six-digit string can be both a clock reading and a birth-date span.
+        # Weak labels do not beat a plausible pair; actual units and explicitly
+        # owned continuations remain separate values.
+        front,back='111212','7000102'
+        for left, right, sep in product(
+            ('시각','기관코드','대상건수'), ('조회번호','사원번호'), (', ', ' ｜ '),
+        ):
+            record = f'신원확인번호 {left} {front}{sep}{right} {back}'
+            with self.subTest(left=left,right=right,join=sep):
+                self.assertEqual([record[a:b] for a,b in candidate_fragments(record)], [front,back])
+        for unit, boundary, mark in product(
+            ('건','원','KRW'), (' ',''), ('','은','까지','입니다'),
+        ):
+            record = f'신원확인번호 검토 예정, 모의 계약 {back}{boundary}{unit}{mark}'
+            with self.subTest(unit=unit,space=boundary,mark=mark):
+                self.assertEqual(list(candidate_fragments(record)), [])
+        for field, nl, prefix in product(('법인등록번호','거래번호','문서번호'),
+                                        ('\n','\r\n'), ('','  - ')):
+            record=f'주민등록번호 미기재, {field} 앞부분 {front}{nl}{prefix}뒷부분 {back}'
+            with self.subTest(field=field,line=nl,prefix=prefix):
+                self.assertEqual(list(candidate_fragments(record)), [])
+        for boundary in ('\n\n', '\n비고 재확인\n'):
+            record=f'주민등록번호 확인, 거래번호 앞부분 {front}{boundary}뒷부분 {back}'
+            self.assertEqual([record[a:b] for a,b in candidate_fragments(record)], [back])
+        for value in ('２０２８／０２／２９','2028-02-29','2028．02．29'):
+            self.assertEqual(list(candidate_fragments(f'주민번호 확인은 {value} 예정')), [])
+
     def test_cli_holds_uncovered_id_without_files_or_secret_diagnostics(self):
         from openpyxl import Workbook
         CLI=Path(__file__).resolve().parents[1]/'scripts'/'privacy.py'

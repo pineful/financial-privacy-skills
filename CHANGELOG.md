@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Normalize fullwidth forms for scanning without changing the source text or offsets. For potential Korean split IDs, resolve pairs before accepting ambiguous clock, count, or code labels. Keep explicitly unit-bearing values distinct and allow an immediately continued, separately owned field; do not carry that ownership across intervening lines. Uncovered candidates still block both the local copy and the staged AI request. Unlabelled prose and unrelated cells still require local review.
+
 - Evaluate numeric shape independently of printing style and use per-value ownership to distinguish explicit amounts, dates, times and operational fields without exempting the rest of an ID record.
 
 - Add an independent, fail-closed check for uncovered Korean ID fragments near an explicit record label. Report only local coordinates; block output and independently reject the affected staged AI prompt before transport.

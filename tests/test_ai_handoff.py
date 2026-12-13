@@ -186,7 +186,10 @@ class AITest(unittest.TestCase):
                 '주민번호 계약일 240229, 조회번호 7000049',
                 'SSN front 240.229 back 7000－049',
                 '주민 ID 앞 이4공2이9 뒤 7공0공0사9',
-                'Resident ID: 99\u200b1357 / 700\u20600049'):
+                'Resident ID: 99\u200b1357 / 700\u20600049',
+                'Ｒｅｓｉｄｅｎｔ ＩＤ 는 991357 / 7000049',
+                '외국인등록번호 시각 111212, 직원번호 7000102',
+                '주민 ID 총건수 081123, 상품코드 7000018'):
             with patch.dict(os.environ,self.env):
                 ticket=prepare_pairs(prompt,DEST,self.pairs,POLICY)
             with self.assertRaisesRegex(ValueError,'unresolved identity fragment'):

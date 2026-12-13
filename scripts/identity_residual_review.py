@@ -13,6 +13,10 @@ class UnresolvedIdentity(ValueError):
         self.line, self.column, self.cell = line, column, cell
 
 
+# Width compatibility only for scanning: one code point in, one code point
+# out. Never rewrite the source or alter offsets of replacement/restore spans.
+WIDTH = {cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)}
+WIDTH[0x3000] = 0x20
 H = r'[^\S\r\n]'
 # Semantic families, rather than a list of complete label spellings. Abbreviations
 # are inherently lexical. Weak mentions (registration certificates, for example)
@@ -36,7 +40,13 @@ TYPED = re.compile(
     rf'(?P<count>(?:처리|접수|집계|대상|누적|총){H}*건수)|'
     rf'(?P<code>(?:지점|영업점|부서|기관|상품){H}*코드|(?:조회|승인|사원|직원){H}*번호))'
     rf'(?:[은는이가])?{H}*[:：=|｜]?{H}*$')
-UNIT = re.compile(r'(?=[^\S\r\n]*(?:원|KRW)(?=$|[^\w]|(?:을|은|이|에)(?=$|[^\w])))',re.I)
+UNIT = re.compile(
+    rf'{H}*(?:(?P<money>원|(?ai:KRW))|(?P<count_unit>건))'
+    r'(?=$|[^\w]|(?:으로|부터|까지|이며|이고|입니다|[은는이가을를도만과와에로])(?=$|[^\w]))')
+# A continuation can inherit an explicitly labelled field across a single
+# physical line break, never across a blank line, heading, or intervening field.
+OWNER_CONTINUATION = re.compile(
+    rf'[ \t)\]】」,;]*\r?\n{H}*(?:[-*•|]{H}*)?(?:뒤|뒷|끝|나머지|후반|(?ai:back|last)\b)')
 OTHER_START = re.compile(r'''[\s\[({（【"'|｜,，;；/·-]*''')
 OWNER_TAIL = re.compile(rf'(?:[은는이가])?{H}*(?:[:：=|｜)）\]】]|(?:앞|뒤|뒷|마지막|끝)|\d|(?ai:front|back|last)\b)')
 KOREAN_DIGITS = dict(zip('공일이삼사오육칠팔구영','01234567890'))
@@ -131,8 +141,9 @@ def _shapes(group):
 def _ownership(prefix, number, text, end):
     # An explicit unit provides evidence about this value without extending
     # a money exception to the next value. Positional components still win.
-    if number.isdecimal() and UNIT.match(text,end) and not POSITIONAL_TAIL.search(prefix):
-        return ('money',None)
+    unit = UNIT.match(text,end)
+    if number.isdecimal() and unit and not POSITIONAL_TAIL.search(prefix):
+        return (unit.lastgroup,None)
     typed = TYPED.search(prefix)
     if typed and number.isdecimal():
         if typed.lastgroup == 'money':
@@ -165,10 +176,11 @@ def _pair_needs_review(left,right):
     if (len(front[1])!=6 or len(back[1])!=7 or not _date_shape(front[1])
             or back[1][0] not in '12345678*xX●•'):
         return False
-    if any(item[3][0] in ('money','count','time','other') for item in (front,back)):
+    if any(item[3][0] in ('money','count_unit','other') for item in (front,back)):
         return False
-    # A YYMMDD + plausible suffix conflicts with weak date/code exceptions.
-    # A 7-digit value cannot be cleared as a phone's trailing four digits here.
+    # The same six digits can be both HHMMSS and YYMMDD. Labels alone
+    # (including count/clock/code/date) cannot clear a plausible pair.
+    # A value-bound unit or a separate identified field is stronger evidence.
     return True
 
 
@@ -197,22 +209,24 @@ def _records(text):
 
 def candidate_fragments(text):
     """Yield original numeric chunks, not arbitrary text between them."""
-    for start,end in _records(text):
+    scan = text.translate(WIDTH)
+    for start,end in _records(scan):
         cursor = start
         candidates = []
-        for group in _number_groups(text,start,end):
+        for group in _number_groups(scan,start,end):
             for shape in _shapes(group):
                 a,b = shape[0][0],shape[-1][1]
                 number = ''.join(p[2] for p in shape)
                 if not any(c.isdecimal() for c in number):
                     continue
                 owner_start = max(cursor,a-256)
-                prefix = text[owner_start:a]
-                owner = _ownership(prefix,number,text,b)
+                prefix = scan[owner_start:a]
+                owner = _ownership(prefix,number,scan,b)
                 if (owner[0] is None and candidates and len(number)==7 and
                         len(candidates[-1][1])==6 and candidates[-1][3][0]=='other'
-                        and POSITION_START.search(candidates[-1][2]) and POSITION_END.search(prefix)
-                        and not LINE_BREAK.search(prefix)):
+                        and POSITION_START.search(candidates[-1][2])
+                        and ((not LINE_BREAK.search(prefix) and POSITION_END.search(prefix))
+                             or (len(LINE_BREAK.findall(prefix)) == 1 and OWNER_CONTINUATION.match(prefix)))):
                     # Two explicit components belong to the same named,
                     # non-ID field when the second does not introduce an owner.
                     owner = candidates[-1][3]
