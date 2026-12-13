@@ -12,6 +12,7 @@ from openpyxl import Workbook, load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+from identity_residual_review import UnresolvedIdentity
 from ai_handoff import MAX_BYTES, Handoff, prepare_pairs, dispatch, review_customer_spans, verify_response
 
 MARKER = '__FP_ROW_ID__'
@@ -176,6 +177,23 @@ class AITest(unittest.TestCase):
         bad_pairs=[(self.pairs[0][0],self.pairs[1][1])]
         with patch.dict(os.environ,self.env),self.assertRaisesRegex(ValueError,'mismatched'):
             prepare_pairs(PROMPT,DEST,bad_pairs,POLICY)
+
+    def test_business_pair_must_be_explicit_or_stays_local(self):
+        reports=[]
+        for prompt in (
+            '유선 협의 251128 / 일련 번호 7340286',
+            '유선 협의 25…1128 / 7340…286',
+            '실명 확인 후 갱신일 251128 / 일련 번호 7340286',
+        ):
+            with patch.dict(os.environ,self.env):
+                ticket=prepare_pairs(prompt,DEST,self.pairs,POLICY)
+            with self.assertRaises(UnresolvedIdentity):
+                dispatch(ticket,ticket.approval_digest,DEST,reports.append,full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(reports,[])
+        with patch.dict(os.environ,self.env):
+            ticket=prepare_pairs('갱신일 251128 / 일련 번호 7340286',DEST,self.pairs,POLICY)
+        dispatch(ticket,ticket.approval_digest,DEST,reports.append,full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(reports,[ticket.outbound])
 
     def test_approved_bytes_with_uncovered_id_never_reach_receiver(self):
         calls=[]

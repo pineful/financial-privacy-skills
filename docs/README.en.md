@@ -22,6 +22,8 @@ Keep merge, sort and extraction local. For an approved external step, prepare on
 
 The local split-ID check can hold a nearby six-digit date-shaped component paired with a plausible seven-digit component even without a known label. It does not join values across worksheets, cells, unrelated sections, or long gaps, and does not guarantee detection of isolated components or private reference codes. Review the exact proposed export locally. Six deliberate legacy-preview cases document a real blind spot for unfamiliar internal identifiers; that preview is not an export surface. The Japanese vertical OCR regression allows up to five held cases out of twelve valid inputs. A hold calls for human review, and neither threshold proves release safety.
 
+Clearly distinct date and business-number fields on one line can avoid an unnecessary hold; ID/split cues still block that exception. Use `review-identity-pairs INPUT` (add `--prompt` for a prompt) locally on TXT, Markdown or XLSX. Re-run masking with the same options, `--identity-pair-review-digest DIGEST` and one `--confirm-business-pair-at N` or `--mask-identity-pair-at N` per displayed candidate. Unresolved, changed or duplicate decisions block output. `cannot_keep` identifies candidates requiring local redaction. Keep decisions affect only the local review copy, never authorize external AI delivery, and do not mean business numbers are safe to disclose.
+
 Check the encrypted map before restoring: `python scripts/reversible_file.py check-pair MASKED MAPPING`. Prints only readiness/counts, never original data.
 
 ## Reversible masking on your own computer

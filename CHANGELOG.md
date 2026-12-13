@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Separate explicitly owned dates and business numbers from nearby split-ID candidates when both fields and their separator are clear. Added local, source-bound, per-pair review for TXT/Markdown, prompts and XLSX. Hard identity checks and the independent outbound guard remain in force; ellipsis-separated groups no longer evade the shared scan.
+
 - Check nearby split Korean identity-number shapes without requiring a known label. A separately named trailing field cannot alone clear a suspicious pair. Compare punctuation and digit variants without rewriting input; continue to block unresolved fragments in local copies and outgoing prompts.
 
 - Normalize fullwidth forms for scanning without changing the source text or offsets. For potential Korean split IDs, resolve pairs before accepting ambiguous clock, count, or code labels. Keep explicitly unit-bearing values distinct and allow an immediately continued, separately owned field; do not carry that ownership across intervening lines. Uncovered candidates still block both the local copy and the staged AI request. Unlabelled prose and unrelated cells still require local review.

@@ -45,6 +45,16 @@ python scripts/privacy.py restore MASKED MAPPING --output OUTPUT --confirm-local
 
 분할 주민번호 후보는 라벨을 몰라도 날짜 형태 6자리와 특정 숫자로 시작하는 7자리가 가까이 있으면 확인합니다. E22가 나오면 원문은 로컬에서만 확인하고 사본을 보내지 마세요. 조각이 서로 다른 Excel 셀·제목 구역에 있거나 멀리 떨어져 있으면 이 검사가 묶지 못합니다. 짝 없이 나온 번호, 미등록 사내 코드, OCR에서 읽지 못한 값도 빠질 수 있습니다. 사내 식별값은 로컬 검토 목록을 지정하고, 실제로 보낼 사본에 원값이 남는지 다시 확인하세요.
 
+
+**E22에서 업무 번호 구분하기:** 가까이 있는 날짜 모양 값과 번호는 기본적으로 보류합니다. 같은 줄에서 날짜와 업무 번호가 각각 명시적인 필드에 속하고, 분리 구분이 명확하며 신분·번호 조각 단서가 없을 때만 자동 보류를 줄입니다. 다른 탐지 규칙은 그대로 적용합니다. 그 외 검토 가능한 후보는 다음과 같이 로컬에서 번호를 확인하세요.
+
+```text
+python scripts/privacy.py review-identity-pairs INPUT.xlsx --review-note-spans
+python scripts/privacy.py mask INPUT.xlsx --output-dir REVIEW_DIR --review-note-spans --identity-pair-review-digest DIGEST --confirm-business-pair-at 1
+```
+
+실제 값을 화면의 원본과 대조하고 업무 번호가 맞을 때만 보존하세요. 가리려면 해당 번호를 `--mask-identity-pair-at`으로 지정하고, 보이는 후보마다 한 가지를 결정해야 합니다. TXT·Markdown도 같은 명령을 사용하고, 프롬프트는 첫 명령에 `--prompt`를 붙이고 두 번째를 `mask-prompt`로 바꿉니다. 미확인·다른 파일·다른 옵션·중복 선택에서 사본을 만들지 않습니다. `cannot_keep`은 직접 가리거나 승인된 로컬 전처리로 제거해야 하는 위치입니다. 업무 번호 유지 결정은 로컬 검토본에만 적용되고 별도 AI 전달 검사는 우회하지 않습니다. 업무 번호 자체가 회사 기밀·개인정보라면 별도로 가리세요.
+
 대응표 사전 검사: `python scripts/privacy.py check-pair MASKED MAPPING`. 원값을 출력하지 않고, 정확한 쌍과 토큰 사용 가능 여부만 확인합니다.
 
 ## 파일을 로컬에서 가리고 복원하려면

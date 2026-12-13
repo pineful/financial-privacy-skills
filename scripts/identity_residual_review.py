@@ -69,7 +69,8 @@ POSITIONAL_TAIL = re.compile(
 def _joinable(gap, pair_scan=False):
     return bool(gap) and all(
         (c.isspace() and c not in '\r\n') or unicodedata.category(c) in ('Cf','Pd','Pc')
-        or unicodedata.normalize('NFKC',c) in ('.','·','・','−') or (pair_scan and c in ',~()[]{}～')
+        or c in '…‥⋯' or unicodedata.normalize('NFKC',c) in ('.','·','・','−')
+        or (pair_scan and c in ',~()[]{}～')
         for c in gap)
 
 
@@ -258,7 +259,32 @@ STRONG_POSITION_END = re.compile(r'(?:뒤|뒷|끝|마지막|나머지|후반)(?:
 PAIR_UNIT = re.compile(r'[^\S\r\n]*(?:원|건|점|(?ai:KRW))(?=$|\W)')
 
 
+# A field must directly own a value. Date roles are semantic; the code/number
+# suffix recognizes new internal field names without enumerating those names.
+FIELD_LEAD = rf"(?<![\w])"
+FIELD_END = rf"""(?:{H}*(?:[:=|｜]|[\[({{"'「【]))*{H}*$"""
+DATE_FIELD = re.compile(
+    rf'{FIELD_LEAD}(?:[가-힣]{{1,12}}{H}+)?(?:가입|접수|계약|거래|만기|처리|이체|갱신|해지|신청|개시|정산|납입|실행|방문|예약|등록|결제|발행|개설|종료)'
+    rf'{H}*(?:일자|일|날짜){FIELD_END}')
+NUMBER_FIELD = re.compile(
+    rf'{FIELD_LEAD}(?P<label>[가-힣]{{1,14}}(?:{H}+[가-힣]{{1,14}})?{H}*(?:번호|식별자|코드)|계좌|사번|(?ai:(?:customer|account|ticket|document|transaction|approval){H}+(?:id|no\.?|number|code))){FIELD_END}')
+# Absence is not a proof of safety; it is only a prerequisite to use the
+# two-owner exception or to ask for local, exact human classification.
+IDENTITY_HINT = re.compile(
+    rf'주{H}*민|외국인|신분|실명|신원|본인|생년|생일|성별{H}*코드|비밀{H}*번호|인증{H}*(?:번호|코드)|(?ai:\botp\b)|'
+    rf'(?<!\w)(?:앞|첫|뒤|뒷|끝|나머지|전반|후반)(?:{H}*(?:[67]|여섯|일곱))?'
+    rf'(?:{H}*(?:자리|부분|번호|단|쪽))?(?=\W|$)|'
+    rf'(?ai:\b(?:rrn|ssn|resident|social{H}+security|front|back|last|korean{H}+id)\b)')
+FIELD_DIVIDER = re.compile(r'[;；/,，|｜│]')
+
+
 def _shape_pairs(scan):
+    def context(left,right):
+        start=max(0,left[0]-PAIR_CHARS)
+        # Also read qualifiers after the value on the same physical line.
+        tail=LINE_BREAK.split(scan[right[1]:right[1]+32],maxsplit=1)[0]
+        return PAIR_SECTIONS.split(scan[start:right[1]]+tail)[-1]
+
     candidates = []
     cursor = 0
     for group in _number_groups(scan, 0, len(scan), pair_scan=True):
@@ -301,7 +327,28 @@ def _shape_pairs(scan):
             if any(PAIR_UNIT.match(scan,c[1]) or c[4][0] in ('money','count_unit')
                    for c in (front,back)):
                 return False
+        # Values on separate lines or grouped internally are never cleared by
+        # this shortcut. A known identity cue vetoes even well-formed labels.
+        named_date = DATE_FIELD.search(front[5])
+        named_number = NUMBER_FIELD.search(back[5])
+        if (left is front and named_date and named_number and not IDENTITY_HINT.search(context(left,right))
+                and not LINE_BREAK.search(gap) and FIELD_DIVIDER.search(gap)
+                and len(front[3]) == len(back[3]) == 1
+                and all(c.isdecimal() for c in scan[front[0]:front[1]]+scan[back[0]:back[1]])):
+            return False
         return True
+
+    def reviewable(front,back):
+        left,right=sorted((front,back),key=lambda c:c[0])
+        # A deliberate operator decision is available only for two distinct,
+        # clean numeric fields with local ownership evidence. An ID marker
+        # on a preceding nearby line also disqualifies the override.
+        return (front is left and len(LINE_BREAK.findall(scan[left[1]:right[0]])) <= 1
+                and FIELD_DIVIDER.search(scan[left[1]:right[0]])
+                and not IDENTITY_HINT.search(context(left,right))
+                and (DATE_FIELD.search(front[5]) or NUMBER_FIELD.search(back[5]))
+                and len(front[3]) == len(back[3]) == 1
+                and all(c.isdecimal() for c in scan[front[0]:front[1]]+scan[back[0]:back[1]]))
 
     for a,b,number,shape,owner,prefix in candidates:
         # Grouped components without a word between them can normalize to one
@@ -316,24 +363,34 @@ def _shape_pairs(scan):
                 front=(a,cut,number[:6],shape[:i],owner,prefix)
                 back=(shape[i][0],b,number[6:],shape[i:],(None,None),'')
                 if eligible(front,back):
-                    yield from ((lo,hi) for lo,hi,_ in shape)
+                    yield tuple((lo,hi) for lo,hi,_ in shape), False
                 break
     for left,right in zip(candidates,candidates[1:]):
         front,back=(left,right) if len(left[2])==6 else (right,left)
         if (len(front[2])==6 and len(back[2])==7
                 and (front is left or positions(front,back) or RECORD.search(front[5]+back[5]))
                 and eligible(front,back)):
-            for _,_,_,shape,_,_ in (left,right):
-                yield from ((a,b) for a,b,_ in shape)
+            yield tuple((a,b) for group in (left[3],right[3]) for a,b,_ in group), bool(reviewable(front,back))
 
 
-def candidate_fragments(text):
-    """Yield original numeric chunks found by label or independent shape."""
+def classify_candidates(text):
+    """Separate compulsory masking from low-evidence pairs eligible for local review."""
     scan = text.translate(WIDTH)
     # Only one-codepoint representation, preserving source coordinates.
     scan = ''.join(str(unicodedata.digit(c)) if unicodedata.category(c)=='No'
                    and unicodedata.digit(c,None) is not None else c for c in scan)
-    spans = sorted(set(_labelled_fragments(scan)) | set(_shape_pairs(scan)))
+    mandatory=set(_labelled_fragments(scan))
+    optional=[]
+    for spans, reviewable in _shape_pairs(scan):
+        if reviewable:
+            optional.append(spans)
+        else:
+            mandatory.update(spans)
+    return mandatory, optional
+
+
+def _coalesce(spans):
+    spans=sorted(set(spans))
     a,b = None,None
     for lo,hi in spans:
         if b is not None and lo < b:
@@ -346,11 +403,17 @@ def candidate_fragments(text):
         yield a,b
 
 
-def require_covered(text, masks=(), cell=None):
+def candidate_fragments(text):
+    mandatory, optional = classify_candidates(text)
+    yield from _coalesce(mandatory.union(p for group in optional for p in group))
+
+
+def require_covered(text, masks=(), cell=None, *, required=None):
+
     """Reject a raw fragment lacking complete coverage before writing/sending."""
     spans = iter(masks)
     covering = next(spans,None)
-    for a,b in candidate_fragments(text):
+    for a,b in (candidate_fragments(text) if required is None else _coalesce(required)):
         cursor = a
         while covering is not None and covering[0] <= cursor:
             cursor = max(cursor,covering[1])
