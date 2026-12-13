@@ -66,10 +66,10 @@ POSITIONAL_TAIL = re.compile(
     rf'''(?:앞|뒤|뒷|전반|후반|끝)(?:단|쪽|자리|번호|부분)?[은는이가]?{H}*[:：=]?{H}*["'(\[]?{H}*$''')
 
 
-def _joinable(gap):
+def _joinable(gap, pair_scan=False):
     return bool(gap) and all(
         (c.isspace() and c not in '\r\n') or unicodedata.category(c) in ('Cf','Pd','Pc')
-        or unicodedata.normalize('NFKC',c) in ('.','·','・','−')
+        or unicodedata.normalize('NFKC',c) in ('.','·','・','−') or (pair_scan and c in ',~()[]{}～')
         for c in gap)
 
 
@@ -92,7 +92,7 @@ def _logical(raw):
                    if c.isdecimal() or c in KOREAN_DIGITS or c in '*xX●•')
 
 
-def _number_groups(text, start, end):
+def _number_groups(text, start, end, *, pair_scan=False):
     """Collect normalized numeric units, but retain exact raw coordinates."""
     group = []
     for m in CHUNK.finditer(text,start,end):
@@ -102,7 +102,7 @@ def _number_groups(text, start, end):
                 yield group
                 group = []
             continue
-        if group and not _joinable(text[group[-1][1]:m.start()]):
+        if group and not _joinable(text[group[-1][1]:m.start()],pair_scan):
             yield group
             group = []
         if m.lastgroup == 'calendar':
@@ -207,9 +207,8 @@ def _records(text):
         yield m.end(), end
 
 
-def candidate_fragments(text):
+def _labelled_fragments(scan):
     """Yield original numeric chunks, not arbitrary text between them."""
-    scan = text.translate(WIDTH)
     for start,end in _records(scan):
         cursor = start
         candidates = []
@@ -241,6 +240,110 @@ def candidate_fragments(text):
                 # Gap characters are not secrets. Report original chunks.
                 for lo,hi,_ in shape:
                     yield lo,hi
+
+
+
+
+# Shared bounded shape scan. A value needs more than a listed field name to
+# be safe: classify the two components first, then ask what actually owns them.
+# Cap cross-line distances and never cross a separate section; offsets refer
+# to the original text, including non-ASCII numeric glyphs.
+PAIR_CHARS = 256
+PAIR_LINES = 3
+PAIR_SECTIONS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s|---+\s)')
+STRONG_POSITION_START = re.compile(r'(?:앞|첫|전반)(?:[^\d\r\n]{0,12})[^\S\r\n]*$|(?ai:front)[^\r\n]{0,12}$')
+STRONG_POSITION_END = re.compile(r'(?:뒤|뒷|끝|마지막|나머지|후반)(?:[^\d\r\n]{0,12})[^\S\r\n]*$|(?ai:back|last)[^\r\n]{0,12}$')
+# Units must immediately follow the value. Decimal/count notations are not
+# identity evidence by themselves, and cannot clear explicit split positions.
+PAIR_UNIT = re.compile(r'[^\S\r\n]*(?:원|건|점|(?ai:KRW))(?=$|\W)')
+
+
+def _shape_pairs(scan):
+    candidates = []
+    cursor = 0
+    for group in _number_groups(scan, 0, len(scan), pair_scan=True):
+        for shape in _shapes(group):
+            a,b = shape[0][0],shape[-1][1]
+            number = ''.join(p[2] for p in shape)
+            if len(number) not in (6,7,13):
+                continue
+            prefix = scan[max(cursor,a-PAIR_CHARS):a]
+            # Remove preceding narrative before assigning a field owner.
+            prefix = LINE_BREAK.split(prefix)[-1]
+            owner = _ownership(prefix,number,scan,b)
+            same = bool(candidates and candidates[-1][4][0] == 'other'
+                        and owner[0] is None and STRONG_POSITION_END.search(prefix)
+                        and not PAIR_SECTIONS.search(scan[candidates[-1][1]:a]))
+            if same and STRONG_POSITION_START.search(candidates[-1][5]):
+                owner = candidates[-1][4]
+            candidates.append((a,b,number,shape,owner,prefix))
+            cursor = b
+
+    def positions(front,back):
+        return (STRONG_POSITION_START.search(front[5])
+                and STRONG_POSITION_END.search(back[5]))
+
+    def eligible(front,back):
+        if not _date_shape(front[2]) or back[2][0] not in '12345678*xX●•':
+            return False
+        left,right=sorted((front,back),key=lambda c:c[0])
+        if right[0]-left[1] > PAIR_CHARS:
+            return False
+        gap=scan[left[1]:right[0]]
+        if len(LINE_BREAK.findall(gap)) > PAIR_LINES or PAIR_SECTIONS.search('\n'+gap):
+            return False
+        front_owner,back_owner=front[4][1],back[4][1]
+        if front_owner and back_owner and front[4][0]=='other' and back[4][0]=='other':
+            return False
+        # A positively typed unit at either component, without explicit
+        # split roles, distinguishes independent amounts/counts from IDs.
+        if not positions(front,back):
+            if any(PAIR_UNIT.match(scan,c[1]) or c[4][0] in ('money','count_unit')
+                   for c in (front,back)):
+                return False
+        return True
+
+    for a,b,number,shape,owner,prefix in candidates:
+        # Grouped components without a word between them can normalize to one
+        # 13-digit unit. Do not split a single contiguous run or a different
+        # field: require the six-digit boundary to exist in the input.
+        if len(number) != 13 or owner[0] == 'other':
+            continue
+        width = 0
+        for i,(_,cut,part) in enumerate(shape[:-1],1):
+            width += len(part)
+            if width == 6:
+                front=(a,cut,number[:6],shape[:i],owner,prefix)
+                back=(shape[i][0],b,number[6:],shape[i:],(None,None),'')
+                if eligible(front,back):
+                    yield from ((lo,hi) for lo,hi,_ in shape)
+                break
+    for left,right in zip(candidates,candidates[1:]):
+        front,back=(left,right) if len(left[2])==6 else (right,left)
+        if (len(front[2])==6 and len(back[2])==7
+                and (front is left or positions(front,back) or RECORD.search(front[5]+back[5]))
+                and eligible(front,back)):
+            for _,_,_,shape,_,_ in (left,right):
+                yield from ((a,b) for a,b,_ in shape)
+
+
+def candidate_fragments(text):
+    """Yield original numeric chunks found by label or independent shape."""
+    scan = text.translate(WIDTH)
+    # Only one-codepoint representation, preserving source coordinates.
+    scan = ''.join(str(unicodedata.digit(c)) if unicodedata.category(c)=='No'
+                   and unicodedata.digit(c,None) is not None else c for c in scan)
+    spans = sorted(set(_labelled_fragments(scan)) | set(_shape_pairs(scan)))
+    a,b = None,None
+    for lo,hi in spans:
+        if b is not None and lo < b:
+            b=max(b,hi)
+        else:
+            if b is not None:
+                yield a,b
+            a,b=lo,hi
+    if b is not None:
+        yield a,b
 
 
 def require_covered(text, masks=(), cell=None):

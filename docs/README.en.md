@@ -20,6 +20,8 @@ Keep merge, sort and extraction local. For an approved external step, prepare on
 
 > **Manually review the exact file before any external transfer.** Masking is best-effort. Sensitive information can remain in visible content, filenames, attachments, images, hidden data, or logs. Neither a passing test nor finding zero candidates proves safety, compliance, or authorization. To the extent permitted by law, the software is provided as is, without warranty, and the providers are not responsible for use, omissions, or resulting damages. Never put real customer information into the synthetic demos.
 
+The local split-ID check can hold a nearby six-digit date-shaped component paired with a plausible seven-digit component even without a known label. It does not join values across worksheets, cells, unrelated sections, or long gaps, and does not guarantee detection of isolated components or private reference codes. Review the exact proposed export locally. Six deliberate legacy-preview cases document a real blind spot for unfamiliar internal identifiers; that preview is not an export surface. The Japanese vertical OCR regression allows up to five held cases out of twelve valid inputs. A hold calls for human review, and neither threshold proves release safety.
+
 Check the encrypted map before restoring: `python scripts/reversible_file.py check-pair MASKED MAPPING`. Prints only readiness/counts, never original data.
 
 ## Reversible masking on your own computer

@@ -18,6 +18,31 @@ class SplitIdentityScope(unittest.TestCase):
         return {s[a:b] for a,b,kind in local_candidates(s)
                 if kind == 'KOREAN_ID_CANDIDATE'}
 
+    def test_unlabelled_shape_is_checked_without_a_resident_field_label(self):
+        for left,right,separator in (
+            ('02,0228','8,391,457',' / '),
+            ('⓪③⓪⑨①④','⑦②③④⑤⑥⑦','\n수납카드 끝부분 '),
+            ('(04)0630','6~340527',', 기재값 '),
+            ('03~0131','5~345176',' / '),
+        ):
+            record = f'내부 대조자료: {left}{separator}{right}'
+            with self.subTest(separator=separator):
+                with self.assertRaises(UnresolvedIdentity):
+                    require_covered(record)
+                protected={i for lo,hi in candidate_fragments(record) for i in range(lo,hi)}
+                for value in (left,right):
+                    start=record.index(value)
+                    self.assertTrue(all(start+i in protected for i,c in enumerate(value)
+                                        if c.isnumeric()))
+        for record in (
+            '대조 일정 020228\n## 독립 거래\n자료 8391457',
+            '거래량 020228건\n청구액 8391457원',
+            '가맹점번호 앞부분 020228 뒷부분 8391457',
+            '정해진 값 020228\n' + '\n'*4 + '새 구역 8391457',
+        ):
+            with self.subTest(record=record):
+                require_covered(record)
+
     def test_unfamiliar_phrasing_is_safe_or_held_never_a_partial_copy(self):
         # Unfamiliar pseudo-field titles are deliberately unrelated to
         # Korean position words. Only record ownership and number width count.
