@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Evaluate numeric shape independently of printing style and use per-value ownership to distinguish explicit amounts, dates, times and operational fields without exempting the rest of an ID record.
+
 - Add an independent, fail-closed check for uncovered Korean ID fragments near an explicit record label. Report only local coordinates; block output and independently reject the affected staged AI prompt before transport.
 
 - Recognize more width-checked front/back Korean ID components inside a bounded labelled record (including inline tables, explicitly wrapped values, and real-name identifier labels), without joining unrelated fields.

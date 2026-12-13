@@ -178,10 +178,18 @@ class AITest(unittest.TestCase):
             prepare_pairs(PROMPT,DEST,bad_pairs,POLICY)
 
     def test_approved_bytes_with_uncovered_id_never_reach_receiver(self):
-        prompt='RRN sample left [991357] and residual 「7000049」. 표의 열을 맞춰줘.'
-        with patch.dict(os.environ,self.env):
-            ticket=prepare_pairs(prompt,DEST,self.pairs,POLICY)
         calls=[]
-        with self.assertRaisesRegex(ValueError,'unresolved identity fragment'):
-            dispatch(ticket,ticket.approval_digest,DEST,calls.append,full_input_byte_limit=MAX_BYTES)
+        for prompt in (
+                'RRN sample left [991357] and residual 「7000049」. 표의 열을 맞춰줘.',
+                '주번\n\n앞 991 357 / 고객 뒷자리 7000 049',
+                '개인 식별 번호: 구구일삼오칠 / 칠공공공공사구',
+                'Resident ID: 99\u200b1357 / 700\u20600049'):
+            with patch.dict(os.environ,self.env):
+                ticket=prepare_pairs(prompt,DEST,self.pairs,POLICY)
+            with self.assertRaisesRegex(ValueError,'unresolved identity fragment'):
+                dispatch(ticket,ticket.approval_digest,DEST,calls.append,full_input_byte_limit=MAX_BYTES)
         self.assertEqual(calls,[])
+        with patch.dict(os.environ,self.env):
+            benign=prepare_pairs('주민번호 확인 후 상담 시각 143000 기록을 요약해줘.',DEST,self.pairs,POLICY)
+        dispatch(benign,benign.approval_digest,DEST,calls.append,full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(calls,[benign.outbound])

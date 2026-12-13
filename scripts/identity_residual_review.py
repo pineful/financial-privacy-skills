@@ -1,6 +1,8 @@
-"""Independent local guard: a labelled ID must not leave a plausible fragment."""
+"""Local residual ID guard: separate record evidence, shape and field ownership."""
 from bisect import bisect_right
+from datetime import date
 import re
+import unicodedata
 
 
 class UnresolvedIdentity(ValueError):
@@ -11,56 +13,156 @@ class UnresolvedIdentity(ValueError):
         self.line, self.column, self.cell = line, column, cell
 
 
-# Identify the *record*, not its front/back vocabulary or formatting. Do not
-# match words such as 주민등록증; they do not establish a numeric field.
 H = r'[^\S\r\n]'
+# Semantic families, rather than a list of complete label spellings. Abbreviations
+# are inherently lexical. Weak mentions (registration certificates, for example)
+# do not by themselves establish a numeric identifier record.
+ID_ROOT = rf'(?:주민(?:{H}*등록|{H}*증)?|외국인(?:{H}*등록)?|신분(?:{H}*증)?|실명(?:{H}*확인)?|개인{H}*식별)'
+ID_HEAD = rf'{ID_ROOT}{H}*(?:번{H}*호|(?ai:no\.?|number))'
+STRONG_PAIR = rf'(?:생년(?:월일)?(?=[^\r\n]{{0,128}}성별{H}*코드)|성별{H}*코드(?=[^\r\n]{{0,128}}생년))'
 RECORD = re.compile(
-    rf'(?<!\w)(?:(?:주민{H}*등록(?:{H}*번호)?|주민{H}*번호|'
-    rf'외국인{H}*(?:등록{H}*)?번호|실명{H}*번호)|(?ai:RRN))'
-    rf'(?:[은는이가을를])?(?=\W|$)|(?<!\w)주민(?={H}*[:：=])')
-# A new owner must be evidenced by a field delimiter or by another identifier
-# label. There is no list of acceptable notes, brackets or positional phrases.
-FOREIGN = re.compile(
-    rf'(?<!\w)(?:(?:계좌|카드|전화|휴대폰|연락처|사번|송장|금액|금리|잔액|'
-    rf'사업자|법인|회원|가맹점|고객|쿠폰|문서|접수|문의|대기|거래|주문|여권)'
-    rf'(?:{H}*등록)?(?:{H}*(?:번호|식별자))?|'
-    rf'(?ai:account|card|phone|employee{H}+id|order{H}+id))'
-    rf'(?=(?:[은는이가])?(?:\W|$))')
-FRAGMENT = re.compile(
-    r'(?<![A-Za-z_\d*●•])(?:[\d*xX●•]{13}|[\d*xX●•]{6,7})(?![A-Za-z_\d*●•])')
-FIELD_START = re.compile(r'''[\s\[({（【"'|｜,，;；/·-]*''')
-FIELD_END = re.compile(rf'(?:[은는이가])?{H}*[:：=|｜)）\]】]')
-DIRECTIONAL_FIELD = re.compile(rf'(?:[은는이가])?{H}+(?:앞|뒤|뒷|마지막|끝|\d|(?ai:front|back|last)\b)')
+    rf'(?<!\w)(?:{ID_HEAD}|주민{H}*등록|주번|(?ai:RRN|resident{H}+(?:id|no\.?|number)))'
+    rf'(?:[은는이가을를])?(?=\W|$)|(?<!\w)주민(?={H}*[:：=])|(?<!\w){STRONG_PAIR}')
+# Only explicit field evidence classifies a different owner. Bare "고객" is
+# never another numeric field; an actual "고객번호" still is.
+OTHER = re.compile(
+    rf'(?<!\w)(?:(?:계좌|카드|전화|휴대폰|연락처|사번|송장|사업자|법인|회원|가맹점|쿠폰|문서|접수|문의|대기|거래|주문|여권)'
+    rf'(?:{H}*등록)?(?:{H}*(?:번호|식별자))?|고객{H}*(?:식별{H}*)?번호|'
+    rf'(?ai:account|card|phone|employee{H}+id|order{H}+id))(?=(?:[은는이가])?(?:\W|$))')
+TYPED = re.compile(
+    rf'(?<!\w)(?:(?P<money>금액|잔액|수수료|예금|대출금|이체{H}*한도|'
+    rf'(?:입금|출금|납부|결제|송금){H}*(?:금|한도))|'
+    rf'(?P<time>시각|시간|타임스탬프)|(?P<date>(?:계약|접수|처리|거래|결제|발행){H}*(?:일자|일))|'
+    rf'(?P<count>(?:처리|접수|집계|대상|누적|총){H}*건수)|'
+    rf'(?P<code>(?:지점|영업점|부서|기관|상품){H}*코드|조회{H}*번호))'
+    rf'(?:[은는이가])?{H}*[:：=|｜]?{H}*$')
+UNIT = re.compile(r'(?=[^\S\r\n]*(?:원|KRW)(?=$|[^\w]|(?:을|은|이|에)(?=$|[^\w])))',re.I)
+OTHER_START = re.compile(r'''[\s\[({（【"'|｜,，;；/·-]*''')
+OWNER_TAIL = re.compile(rf'(?:[은는이가])?{H}*(?:[:：=|｜)）\]】]|(?:앞|뒤|뒷|마지막|끝)|\d|(?ai:front|back|last)\b)')
+KOREAN_DIGITS = dict(zip('공일이삼사오육칠팔구영','01234567890'))
+IGNORABLE = r'[\u00ad\u200b-\u200d\u2060\ufeff]'
+ASCII_CHUNK = rf'(?<![A-Za-z_\d*●•])[\d*xX●•](?:{IGNORABLE}*[\d*xX●•])*(?![A-Za-z_\d*●•])'
+SPOKEN_CHUNK = rf'(?<![가-힣])(?:[공영일이삼사오육칠팔구](?:{IGNORABLE}*[공영일이삼사오육칠팔구])*)(?![가-힣])'
+CHUNK = re.compile(rf'{ASCII_CHUNK}|{SPOKEN_CHUNK}')
+JOIN = re.compile(rf'(?:{H}|{IGNORABLE}|[-‐‑‒–—−])+')
+LINE_BREAK = re.compile(r'\r\n|\r|\n')
+CONTINUATION = re.compile(
+    rf'''[\s\[({{（【"'|｜•*+-]*(?:(?:고객{H}+)?(?:앞|뒤|뒷|끝|첫|마지막|나머지|전반|후반)|'''
+    rf'(?ai:front|back|last)|\d|[공영일이삼사오육칠팔구]{{2}})')
+HEADING = re.compile(r'\s*(?:#{1,6}\s|={3,}\s|---+\s)')
 
 
-def _external_field(text, start, end):
-    for m in FOREIGN.finditer(text, start, end):
-        # Only positively recognized other field types close the scope.
-        # Unknown titles must not become a way to allow an uncovered value.
-        label = m[0]
-        before = text[max(start,m.start()-5):m.start()]
-        if (label.endswith(('번호','식별자')) or FIELD_END.match(text,m.end(),end)
-                or DIRECTIONAL_FIELD.match(text,m.end(),end)
-                or (before and not before.isspace() and FIELD_START.fullmatch(before))):
-            return m.start()
-    return end
+def _logical(raw):
+    return ''.join(str(unicodedata.decimal(c)) if c.isdecimal() else
+                   KOREAN_DIGITS.get(c,c) for c in raw
+                   if c.isdecimal() or c in KOREAN_DIGITS or c in '*xX●•')
+
+
+def _number_groups(text, start, end):
+    """Collect normalized numeric units, but retain exact raw coordinates."""
+    group = []
+    for m in CHUNK.finditer(text,start,end):
+        number = _logical(m[0])
+        if group and not JOIN.fullmatch(text,group[-1][1],m.start()):
+            yield group
+            group = []
+        group.append((m.start(),m.end(),number))
+    if group:
+        yield group
+
+
+def _shapes(group):
+    # Prefer complete 6/7/13-unit values, but also recognize grouped values
+    # in bounded windows: an adjacent extra number must not hide a fragment.
+    # Never take a substring of a larger contiguous digit run.
+    i = 0
+    while i < len(group):
+        if len(group[i][2]) in (6,7,13):
+            yield group[i:i+1]
+            i += 1
+            continue
+        width = 0
+        stop = i
+        for j in range(i,min(i+13,len(group))):
+            width += len(group[j][2])
+            if width > 13:
+                break
+            if width in (6,7,13):
+                stop = j+1
+        if stop > i:
+            yield group[i:stop]
+        i = max(i+1,stop)
+
+
+def _owned_by_other(prefix, number, text, end):
+    typed = TYPED.search(prefix)
+    if typed and number.isdecimal():
+        if typed.lastgroup == 'money':
+            return UNIT.match(text,end) is not None
+        if typed.lastgroup == 'time':
+            return len(number)==6 and int(number[:2])<24 and int(number[2:4])<60 and int(number[4:])<60
+        if typed.lastgroup == 'date' and len(number) in (6,8):
+            try:
+                date(int(number[:-4])+(2000 if len(number)==6 else 0),int(number[-4:-2]),int(number[-2:]))
+            except ValueError:
+                return False
+            return True
+        return typed.lastgroup in ('count','code') and len(number) in (6,7)
+    owner = None
+    for found in OTHER.finditer(prefix):
+        owner = found
+    if owner is None:
+        return False
+    after = prefix[owner.end():]
+    before = prefix[max(0,owner.start()-5):owner.start()]
+    # A real non-identity owner must be next to this value, not merely
+    # mentioned earlier in the record. E.g. "(고객 진술)" isn't a field.
+    return (owner[0].endswith(('번호','식별자')) or bool(OWNER_TAIL.match(after))
+            or bool(after and OTHER_START.fullmatch(after))
+            or bool(before and not before.isspace() and OTHER_START.fullmatch(before)
+                    and OWNER_TAIL.match(after)))
+
+
+def _records(text):
+    beginnings = [0,*(m.end() for m in LINE_BREAK.finditer(text)),len(text)]
+    anchors = list(RECORD.finditer(text))
+    for i,m in enumerate(anchors):
+        row = bisect_right(beginnings,m.start())-1
+        end = beginnings[row+1]
+        # Widen only through structurally plausible continuation lines; this
+        # admits blank lines without claiming unrelated paragraphs or headings.
+        ceiling = min(row+5,len(beginnings)-1)
+        for j in range(row+1,ceiling):
+            line = text[beginnings[j]:beginnings[j+1]]
+            if HEADING.match(line):
+                break
+            if not line.strip():
+                continue
+            if not CONTINUATION.match(line) and j>row+1:
+                break
+            end = beginnings[j+1]
+        if i+1 < len(anchors):
+            end = min(end,anchors[i+1].start())
+        yield m.end(), end
 
 
 def candidate_fragments(text):
-    """Yield codepoint spans in the same record and one adjacent nonempty line."""
-    starts = [0, *(m.end() for m in re.finditer(r'\r\n|\n|\r',text)), len(text)]
-    active = list(RECORD.finditer(text))
-    for i,m in enumerate(active):
-        row = bisect_right(starts, m.start()) - 1
-        end = starts[row+1]
-        if row+2 < len(starts) and text[end:starts[row+2]].strip():
-            end = starts[row+2]
-        if i+1 < len(active):
-            end = min(end,active[i+1].start())
-        end = _external_field(text,m.end(),end)
-        for f in FRAGMENT.finditer(text,m.end(),end):
-            if any(c.isdecimal() for c in f[0]):
-                yield f.span()
+    """Yield original numeric chunks, not arbitrary text between them."""
+    for start,end in _records(text):
+        cursor = start
+        for group in _number_groups(text,start,end):
+            for shape in _shapes(group):
+                a,b = shape[0][0],shape[-1][1]
+                number = ''.join(p[2] for p in shape)
+                if not any(c.isdecimal() for c in number):
+                    continue
+                owner_start = max(cursor,a-256)
+                if not _owned_by_other(text[owner_start:a],number,text,b):
+                    # Gap characters are not secrets; already masked disjoint
+                    # chunks count as covered without consuming their delimiters.
+                    for lo,hi,_ in shape:
+                        yield lo,hi
+                cursor = b
 
 
 def require_covered(text, masks=(), cell=None):
@@ -75,5 +177,5 @@ def require_covered(text, masks=(), cell=None):
                 break
             covering = next(spans,None)
         if cursor < b:
-            lines = re.split(r'\r\n|\r|\n', text[:a])
+            lines = LINE_BREAK.split(text[:a])
             raise UnresolvedIdentity(len(lines),len(lines[-1])+1,cell)

@@ -57,6 +57,41 @@ class SplitIdentityScope(unittest.TestCase):
         with self.assertRaises(UnresolvedIdentity):
             require_covered(s,[(a,b-1,False)])
 
+    def test_equivalent_digit_shapes_and_structural_continuations(self):
+        for label,(front,back),template in product(
+            ('주민No','신분 번호','개인 식별 번호','외국인 등록 No.', 'Resident ID','주번'),
+            (('991 357','7000 049'),('구구일삼오칠','칠공공공공사구'),
+             ('99\u20601357','700\u200b0049'),('９９１３５７','７００００４９')),
+            ('{label}: [{front}] / {back}', '{label} {front}\n\n고객 뒤쪽 {back}',
+             '{label}\r\n확인 메모\r\n{front}\r\n뒷자리 {back}'),
+        ):
+            text=template.format(label=label,front=front,back=back)
+            spans=list(candidate_fragments(text))
+            with self.subTest(label=label,layout=template):
+                for raw in (front,back):
+                    at=text.index(raw)
+                    secret={i for i in range(at,at+len(raw))
+                            if text[i].isdecimal() or text[i] in '공일이삼사오육칠팔구영'}
+                    self.assertTrue(secret <= {i for a,b in spans for i in range(a,b)})
+                with self.assertRaises(UnresolvedIdentity):
+                    require_covered(text)
+        self.assertTrue(list(candidate_fragments('주번 991 357 7000 049 11')))
+        self.assertEqual(len(list(candidate_fragments('생년 991357 성별코드 7000049'))),2)
+
+    def test_typed_values_require_local_evidence_and_do_not_end_record(self):
+        for benign in (
+            '상담 시각 235959','계약일 261224', '기관코드 999112',
+            '금액 768000원', '잔액 123456원','이체 한도 9100000원',
+            '집계 건수 960000','조회번호 7000049',
+        ):
+            text='신분증 번호 확인 뒤 '+benign
+            with self.subTest(benign=benign):
+                self.assertEqual(list(candidate_fragments(text)),[])
+        for uncertain in ('대출금 7000049','상담 시각 296161','계약일 261399',
+                          '앞자리 991357, 예금 1200000원, 뒤 7000049'):
+            with self.subTest(uncertain=uncertain):
+                self.assertTrue(list(candidate_fragments('주민번호 '+uncertain)))
+
     def test_cli_holds_uncovered_id_without_files_or_secret_diagnostics(self):
         from openpyxl import Workbook
         CLI=Path(__file__).resolve().parents[1]/'scripts'/'privacy.py'
