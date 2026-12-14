@@ -7,7 +7,7 @@ import json
 import re
 import sys
 from collections import Counter
-from datetime import date
+from identity_date import date_shape, valid_date
 from pathlib import Path
 from ocr_ja import offline
 
@@ -284,10 +284,6 @@ IPV6=re.compile(r'(?<![\w:.])(?=[0-9A-F:.]*:)[0-9A-F:.]{2,45}(?![\w]|:[0-9A-F:]|
 VERSION_HINT=re.compile(r'(?:버전|version|release|v)[ \t]*[:：=]?[ \t]*$',re.I)
 KIND={'AMBIGUOUS_PERSON_CANDIDATE','BUSINESS_ID_CANDIDATE','CARD_CANDIDATE','FINANCIAL_AMOUNT','PERSON_CONTEXT','PERSON_TITLE','PHONE','ACCOUNT_CANDIDATE','BIRTH_DATE','DATE_CANDIDATE','EMAIL','ADDRESS_CANDIDATE','KOREAN_ID_CANDIDATE','GOVERNMENT_ID_CANDIDATE','UPSTREAM_PII','VEHICLE_NUMBER','CUSTOMER_IDENTIFIER','IP_ADDRESS'}
 
-def valid_date(y,m,d):
-    try:date(int(y),int(m),int(d));return True
-    except ValueError:return False
-
 def local_candidates(text, *, mask_amounts=False):
     hits=[]
     def add(m,kind,span=0):
@@ -305,9 +301,7 @@ def local_candidates(text, *, mask_amounts=False):
     for a,b in id_component_spans(text):
         hits.append((a,b,'KOREAN_ID_CANDIDATE'))
     for m in KOREAN_ID.finditer(text):
-        d=m['dob']
-        century=1800 if m['code'] in '09' else 2000 if m['code'] in '3478' else 1900
-        if valid_date(century+int(d[:2]),d[2:4],d[4:]):add(m,'KOREAN_ID_CANDIDATE')
+        if date_shape(m['dob'],m['code']):add(m,'KOREAN_ID_CANDIDATE')
 
     for m in CONTEXT_NAME.finditer(text):
         n=m['name']
@@ -434,9 +428,7 @@ def local_candidates(text, *, mask_amounts=False):
             add(m,'DATE_CANDIDATE')
     for m in DOB_SHORT.finditer(text):
         if not DOB_HINT.search(text[max(0,m.start()-24):m.start()]):continue
-        v=m[0]
-        y=v[:-4] if len(v)==8 else '19'+v[:2]
-        if valid_date(y,v[-4:-2],v[-2:]):add(m,'BIRTH_DATE')
+        if date_shape(m[0]):add(m,'BIRTH_DATE')
     return sorted(set(hits))
 
 def imported_candidates(text,data):

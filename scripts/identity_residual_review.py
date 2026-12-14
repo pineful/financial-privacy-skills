@@ -1,8 +1,9 @@
 """Local residual ID guard: separate record evidence, shape and field ownership."""
 from bisect import bisect_right
-from datetime import date
 import re
 import unicodedata
+
+from identity_date import date_shape, LONG_FORM
 
 
 class UnresolvedIdentity(ValueError):
@@ -54,7 +55,7 @@ IGNORABLE = r'[\u00ad\u200b-\u200d\u2060\ufeff]'
 ASCII_CHUNK = rf'(?<![A-Za-z\d*●•])[\d*xX●•](?:{IGNORABLE}*[\d*xX●•])*(?![A-Za-z\d*●•])'
 MIXED_DIGIT = r'[공영일이삼사오육칠팔구\d*xX●•]'
 MIXED_CHUNK = rf'(?<![가-힣A-Za-z\d*●•]){MIXED_DIGIT}(?:{IGNORABLE}*{MIXED_DIGIT})*(?![가-힣A-Za-z\d*●•])'
-CHUNK = re.compile(rf'(?P<calendar>(?<!\d)\d{{4}}[-./－．]\d{{2}}[-./－．]\d{{2}}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}')
+CHUNK = re.compile(rf'(?P<calendar>(?<!\d){LONG_FORM}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}')
 LINE_BREAK = re.compile(r'\r\n|\r|\n')
 CONTINUATION = re.compile(
     rf'''[\s\[({{（【"'|｜•*+-]*(?:(?:고객{H}+)?(?:앞|뒤|뒷|끝|첫|마지막|나머지|전반|후반)|'''
@@ -74,19 +75,6 @@ def _joinable(gap, pair_scan=False):
         for c in gap)
 
 
-def _date_shape(number):
-    if len(number) not in (6,8) or not number.isdecimal():
-        return False
-    year,month,day = int(number[:-4]),int(number[-4:-2]),int(number[-2:])
-    for offset in (1900,2000) if len(number)==6 else (0,):
-        try:
-            date(year+offset,month,day)
-            return True
-        except ValueError:
-            pass
-    return False
-
-
 def _logical(raw):
     return ''.join(str(unicodedata.decimal(c)) if c.isdecimal() else
                    KOREAN_DIGITS.get(c,c) for c in raw
@@ -98,10 +86,12 @@ def _number_groups(text, start, end, *, pair_scan=False):
     group = []
     for m in CHUNK.finditer(text,start,end):
         number = _logical(m[0])
-        if m.lastgroup == 'calendar' and _date_shape(number):
+        if m.lastgroup == 'calendar' and date_shape(number):
             if group:
                 yield group
                 group = []
+            if pair_scan:
+                yield [(m.start(),m.end(),number)]
             continue
         if group and not _joinable(text[group[-1][1]:m.start()],pair_scan):
             yield group
@@ -116,13 +106,13 @@ def _number_groups(text, start, end, *, pair_scan=False):
         yield group
 
 
-def _shapes(group):
+def _shapes(group, *, pair_scan=False):
     # Prefer complete 6/7/13-unit values, but also recognize grouped values
     # in bounded windows: an adjacent extra number must not hide a fragment.
     # Never take a substring of a larger contiguous digit run.
     i = 0
     while i < len(group):
-        if len(group[i][2]) in (6,7,13):
+        if len(group[i][2]) in (6,7,13) or (pair_scan and len(group[i][2]) == 8 and date_shape(group[i][2])):
             yield group[i:i+1]
             i += 1
             continue
@@ -152,7 +142,7 @@ def _ownership(prefix, number, text, end):
         if typed.lastgroup == 'time':
             return ('time',None) if len(number)==6 and int(number[:2])<24 and int(number[2:4])<60 and int(number[4:])<60 else (None,None)
         if typed.lastgroup == 'date':
-            return ('date',None) if _date_shape(number) else (None,None)
+            return ('date',None) if date_shape(number) else (None,None)
         return (typed.lastgroup,None) if typed.lastgroup in ('count','code') and len(number) in (6,7) else (None,None)
     owner = None
     for found in OTHER.finditer(prefix):
@@ -174,7 +164,7 @@ def _ownership(prefix, number, text, end):
 
 def _pair_needs_review(left,right):
     front,back=(left,right) if len(left[1])==6 else (right,left)
-    if (len(front[1])!=6 or len(back[1])!=7 or not _date_shape(front[1])
+    if (len(front[1])!=6 or len(back[1])!=7 or not date_shape(front[1])
             or back[1][0] not in '12345678*xX●•'):
         return False
     if any(item[3][0] in ('money','count_unit','other') for item in (front,back)):
@@ -278,6 +268,8 @@ IDENTITY_HINT = re.compile(
     rf'(?:{H}*(?:자리|부분|번호|단|쪽))?(?=\W|$)|'
     rf'(?ai:\b(?:rrn|ssn|resident|social{H}+security|front|back|last|korean{H}+id)\b)')
 FIELD_DIVIDER = re.compile(r'[;；/,，|｜│]')
+BIRTH_FIELD = re.compile(rf'{FIELD_LEAD}(?:생년(?:{H}*월일)?|생일|출생{H}*(?:일자|일|날짜))'
+                         rf'(?:[은는이가])?{FIELD_END}')
 
 
 def _shape_pairs(scan):
@@ -290,10 +282,10 @@ def _shape_pairs(scan):
     candidates = []
     cursor = 0
     for group in _number_groups(scan, 0, len(scan), pair_scan=True):
-        for shape in _shapes(group):
+        for shape in _shapes(group, pair_scan=True):
             a,b = shape[0][0],shape[-1][1]
             number = ''.join(p[2] for p in shape)
-            if len(number) not in (6,7,13):
+            if len(number) not in (6,7,8,13):
                 continue
             prefix = scan[max(cursor,a-PAIR_CHARS):a]
             # Remove preceding narrative before assigning a field owner.
@@ -312,8 +304,15 @@ def _shape_pairs(scan):
                 and STRONG_POSITION_END.search(back[5]))
 
     def eligible(front,back):
-        if not _date_shape(front[2]) or back[2][0] not in '12345678*xX●•':
-            return False
+        if not date_shape(front[2],back[2][0]):
+            # Labels on these exact fields are stronger than a malformed
+            # number. A mismatched date with explicit ID/birth evidence is
+            # still sensitive; don't treat a possible typo as a pass.
+            if not (date_shape(front[2])
+                    and back[2][0] in '0123456789*xX●•'
+                    and (BIRTH_FIELD.search(front[5]) or RECORD.search(front[5]+back[5])
+                         or positions(front,back))):
+                return False
         left,right=sorted((front,back),key=lambda c:c[0])
         if right[0]-left[1] > PAIR_CHARS:
             return False
@@ -348,7 +347,8 @@ def _shape_pairs(scan):
                      or front is left and FIELD_DIVIDER.search(gap)
                      and (named_date or named_value))
                 and len(front[3]) == len(back[3]) == 1
-                and all(c.isdecimal() for c in scan[front[0]:front[1]]+scan[back[0]:back[1]]))
+                and re.fullmatch(rf'(?:\d{{6}}|\d{{8}}|{LONG_FORM})',scan[front[0]:front[1]])
+                and scan[back[0]:back[1]].isdecimal())
 
     for a,b,number,shape,owner,prefix in candidates:
         # Grouped components without a word between them can normalize to one
@@ -366,9 +366,10 @@ def _shape_pairs(scan):
                     yield tuple((lo,hi) for lo,hi,_ in shape), False
                 break
     for left,right in zip(candidates,candidates[1:]):
-        front,back=(left,right) if len(left[2])==6 else (right,left)
-        if (len(front[2])==6 and len(back[2])==7
+        front,back=(left,right) if len(left[2]) in (6,8) else (right,left)
+        if (len(front[2]) in (6,8) and len(back[2])==7
                 and (front is left or all(fields(front,back)) or positions(front,back)
+                     or BIRTH_FIELD.search(front[5])
                      or RECORD.search(front[5]+back[5]))
                 and eligible(front,back)):
             yield tuple((a,b) for group in (left[3],right[3]) for a,b,_ in group), bool(reviewable(front,back))

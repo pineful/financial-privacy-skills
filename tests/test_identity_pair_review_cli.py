@@ -59,7 +59,7 @@ class IdentityPairReviewCLI(unittest.TestCase):
                         m,r = classify_candidates(enclosing)
                         self.assertTrue(m,enclosing)
                         self.assertFalse(r,enclosing)
-            self.assertFalse(list(candidate_fragments(f'{day} 2025-11-28 / {code} 7340286')))
+            self.assertFalse(list(candidate_fragments(f'{day} 2025-11-28 / {code} 1340286')))
 
     def test_wrong_field_entries_and_markdown_do_not_create_copies(self):
         for text in ('가입일 820707 / 고객번호 1456789',

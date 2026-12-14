@@ -64,6 +64,8 @@ jobs:
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_safe_projection.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_result_rehydration.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_local_job_broker.py -v
+      - name: Compare identity disclosure and work stoppage against frozen cases
+        run: python evaluation/ci/fail_on_network.py python evaluation/ci/identity_regressions.py
       - name: Verify final 1000 synthetic records on Python route without sockets
         env:
           PRIVACY_NATIVE_REQUIRE_AGE: '1'
