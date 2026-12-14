@@ -74,3 +74,9 @@ XLSX는 가공 전 `reversible_file.py prepare-result-xlsx`로 각 행의 식별
 ## 4. 확인하고 보내거나 중단합니다
 
 실제로 전송할 본문, 파일, 파일명과 첨부를 사람이 검사합니다. 탐지 0건은 허가가 아닙니다. Markdown·HTML·XML의 별도 서식 추출 검증을 모든 문서의 가역 복원으로 해석하지 마세요. [문서별 범위](document-inputs.ko.md) · [한국어 자유문](korean-text-review.ko.md) · [일본어 OCR 미리보기](japanese-ocr.ko.md) · [회의 음원 미리보기](meeting-audio.ko.md). 모르는 토큰, 잘못 짝지은 대조표, 파일 손상이나 불명확한 추출은 보류합니다. 사용자는 결과와 전송 여부를 최종 판단합니다.
+
+### Linux 전용 구조 미리보기와 Windows 기본 CLI 구분
+
+`scripts/structured_review.py`는 원본 파일을 열기 전에 Linux의 소켓 차단을 확인하는 별도 미리보기 도구입니다. Windows에서는 격리 검증이 되지 않으므로 입력을 열지 않고 차단 사유를 표시합니다. Windows의 일반 가림·복원은 위의 `scripts/privacy.py`와 지원 형식을 사용하세요. 일반 가림·복원이 Windows에서 된다는 사실이 OS 차원의 네트워크 격리가 검증됐다는 뜻은 아닙니다.
+
+Windows에서 복원 대응표가 없는 경우, 먼저 상위 폴더가 사용자 전용인지 확인합니다. 보호된 폴더 안에 파일만 없으면 `E02`, 경로나 권한이 안전하지 않으면 `E09`로 중단합니다. 두 경우 모두 복원 파일은 만들지 않습니다.

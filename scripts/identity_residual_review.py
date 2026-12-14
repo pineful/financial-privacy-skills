@@ -1,5 +1,6 @@
 """Local residual ID guard: separate record evidence, shape and field ownership."""
 from bisect import bisect_right
+from dataclasses import dataclass
 import re
 import unicodedata
 
@@ -55,7 +56,12 @@ IGNORABLE = r'[\u00ad\u200b-\u200d\u2060\ufeff]'
 ASCII_CHUNK = rf'(?<![A-Za-z\d*●•])[\d*xX●•](?:{IGNORABLE}*[\d*xX●•])*(?![A-Za-z\d*●•])'
 MIXED_DIGIT = r'[공영일이삼사오육칠팔구\d*xX●•]'
 MIXED_CHUNK = rf'(?<![가-힣A-Za-z\d*●•]){MIXED_DIGIT}(?:{IGNORABLE}*{MIXED_DIGIT})*(?![가-힣A-Za-z\d*●•])'
-CHUNK = re.compile(rf'(?P<calendar>(?<!\d){LONG_FORM}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}')
+CAL_DIGIT = r'[\d공영일이삼사오육칠팔구]'
+KOREAN_CALENDAR = (
+    rf'(?<!\w)(?P<year>{CAL_DIGIT}{{2,4}}){H}*년{H}*'
+    rf'(?P<month>{CAL_DIGIT}{{1,2}}){H}*월{H}*(?P<day>{CAL_DIGIT}{{1,2}}){H}*일(?!\w)'
+)
+CHUNK = re.compile(rf'(?P<korean_calendar>{KOREAN_CALENDAR})|(?P<calendar>(?<!\d){LONG_FORM}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}')
 LINE_BREAK = re.compile(r'\r\n|\r|\n')
 CONTINUATION = re.compile(
     rf'''[\s\[({{（【"'|｜•*+-]*(?:(?:고객{H}+)?(?:앞|뒤|뒷|끝|첫|마지막|나머지|전반|후반)|'''
@@ -85,12 +91,16 @@ def _number_groups(text, start, end, *, pair_scan=False):
     """Collect normalized numeric units, but retain exact raw coordinates."""
     group = []
     for m in CHUNK.finditer(text,start,end):
-        number = _logical(m[0])
-        if m.lastgroup == 'calendar' and date_shape(number):
+        if m.lastgroup == 'korean_calendar':
+            year, month, day = (_logical(m[g]) for g in ('year', 'month', 'day'))
+            number = f'{year}{int(month):02}{int(day):02}'
+        else:
+            number = _logical(m[0])
+        if m.lastgroup in ('calendar', 'korean_calendar') and date_shape(number):
             if group:
                 yield group
                 group = []
-            if pair_scan:
+            if pair_scan or m.lastgroup == 'korean_calendar':
                 yield [(m.start(),m.end(),number)]
             continue
         if group and not _joinable(text[group[-1][1]:m.start()],pair_scan):
@@ -112,7 +122,7 @@ def _shapes(group, *, pair_scan=False):
     # Never take a substring of a larger contiguous digit run.
     i = 0
     while i < len(group):
-        if len(group[i][2]) in (6,7,13) or (pair_scan and len(group[i][2]) == 8 and date_shape(group[i][2])):
+        if len(group[i][2]) in (6,7,13) or (len(group[i][2]) == 8 and date_shape(group[i][2])):
             yield group[i:i+1]
             i += 1
             continue
@@ -334,6 +344,10 @@ def _shape_pairs(scan):
         return bool(DATE_FIELD.search(front[5])), bool(
             NUMBER_FIELD.search(back[5]) or QUANTITY_FIELD.search(back[5]))
 
+    def explicit_pair(front, back):
+        left,right=sorted((front,back),key=lambda c:c[0])
+        return bool(IDENTITY_HINT.search(context(left,right)) or positions(front,back))
+
     def reviewable(front,back):
         left,right=sorted((front,back),key=lambda c:c[0])
         gap=scan[left[1]:right[0]]
@@ -363,16 +377,28 @@ def _shape_pairs(scan):
                 front=(a,cut,number[:6],shape[:i],owner,prefix)
                 back=(shape[i][0],b,number[6:],shape[i:],(None,None),'')
                 if eligible(front,back):
-                    yield tuple((lo,hi) for lo,hi,_ in shape), False
+                    yield tuple((lo,hi) for lo,hi,_ in shape), False, explicit_pair(front,back)
                 break
+    adjacent = []
     for left,right in zip(candidates,candidates[1:]):
         front,back=(left,right) if len(left[2]) in (6,8) else (right,left)
-        if (len(front[2]) in (6,8) and len(back[2])==7
-                and (front is left or all(fields(front,back)) or positions(front,back)
-                     or BIRTH_FIELD.search(front[5])
-                     or RECORD.search(front[5]+back[5]))
-                and eligible(front,back)):
-            yield tuple((a,b) for group in (left[3],right[3]) for a,b,_ in group), bool(reviewable(front,back))
+        if len(front[2]) in (6,8) and len(back[2])==7 and eligible(front,back):
+            adjacent.append((left,right,front,back))
+    forward_members = {c[:2] for left,right,front,_ in adjacent if front is left
+                       and (not LINE_BREAK.search(scan[left[1]:right[0]])
+                            or reviewable(left,right))
+                       for c in (left,right)}
+    for left,right,front,back in adjacent:
+        explicit = explicit_pair(front,back)
+        # Don't manufacture a reverse pair across two already paired records.
+        # Both numbers remain independently protected by their forward pairs.
+        if (front is right and not explicit
+                and left[:2] in forward_members and right[:2] in forward_members
+                and LINE_BREAK.search(scan[left[1]:right[0]])):
+            continue
+        yield (tuple((a,b) for group in (left[3],right[3]) for a,b,_ in group),
+               bool(reviewable(front,back)), explicit)
+
 
 
 # Balanced Markdown formatting is not part of a digit run. Neutralize
@@ -382,22 +408,46 @@ MARKDOWN_NUMBER = re.compile(
     r'(?<![*_])(?P<mark>\*{1,3}|_{1,3})(?P<digits>\d{6,13})(?P=mark)(?![*_])')
 
 
-def classify_candidates(text):
-    """Separate compulsory masking from low-evidence pairs eligible for local review."""
+@dataclass(frozen=True)
+class IdentityFindings:
+    explicit: frozenset
+    shaped: frozenset
+    reviewable: tuple
+
+
+def identity_findings(text):
+    """Separate explicit hold evidence, shape-only spans, and local review eligibility."""
     scan = text.translate(WIDTH)
     # Only one-codepoint representation, preserving source coordinates.
     scan = ''.join(str(unicodedata.digit(c)) if unicodedata.category(c)=='No'
                    and unicodedata.digit(c,None) is not None else c for c in scan)
     scan = MARKDOWN_NUMBER.sub(lambda m: " " * len(m["mark"]) + m["digits"]
                                + " " * len(m["mark"]), scan)
-    mandatory=set(_labelled_fragments(scan))
+    explicit=set(_labelled_fragments(scan))
+    shaped=set()
     optional=[]
-    for spans, reviewable in _shape_pairs(scan):
-        if reviewable:
+    for spans, reviewable, explicit_pair in _shape_pairs(scan):
+        if explicit_pair:
+            explicit.update(spans)
+        elif reviewable:
             optional.append(spans)
         else:
-            mandatory.update(spans)
-    return mandatory, optional
+            shaped.update(spans)
+    return IdentityFindings(frozenset(explicit), frozenset(shaped), tuple(optional))
+
+
+def classify_candidates(text):
+    """Preserve the local review interface and strict residual-check semantics."""
+    findings = identity_findings(text)
+    return findings.explicit | findings.shaped, list(findings.reviewable)
+
+
+def shape_only_masks(text, hits, cell=None):
+    """Fail closed on uncovered explicit evidence; tokenize remaining weak pairs."""
+    findings = identity_findings(text)
+    require_covered(text, hits, cell, required=findings.explicit)
+    candidates = findings.shaped.union(p for group in findings.reviewable for p in group)
+    return [(a,b,False) for a,b in _coalesce(candidates)]
 
 
 def _coalesce(spans):

@@ -1,4 +1,5 @@
 import csv
+import io
 import json
 import subprocess
 import sys
@@ -6,9 +7,12 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 CLI=ROOT/'scripts/structured_review.py'
+sys.path.insert(0,str(CLI.parent))
+import structured_review
 MARKER='QZPRIVATEMARKER'
 OPF='http://www.idpf.org/2007/opf/'
 HP='http://www.hancom.co.kr/hwpml/2011/paragraph'
@@ -43,6 +47,18 @@ class StructuredPreview(unittest.TestCase):
         if text is not None:path.write_text(text,encoding='utf-8')
         return path
     def call(self,path,layout='pairs',ok=True):
+        if not sys.platform.startswith('linux'):
+            # Exercise only the parser with synthetic fixtures here. The
+            # production CLI must not read input without verified isolation.
+            if not ok:
+                with self.assertRaises((ValueError, csv.Error)):
+                    structured_review.inspect(path,layout)
+                return None
+            blocks=structured_review.inspect(path,layout)
+            trace=json.dumps(blocks,ensure_ascii=False)
+            for literal in (MARKER, ROWS[0][1], ROWS[1][0], '010-0000-0000','987654'):
+                self.assertNotIn(literal,trace)
+            return blocks[0]
         r=subprocess.run([sys.executable,str(CLI),str(path),'--layout',layout],capture_output=True,timeout=12)
         trace=r.stdout+r.stderr
         self.assertNotIn(MARKER.encode(),trace)
@@ -57,6 +73,23 @@ class StructuredPreview(unittest.TestCase):
         self.assertEqual(set(data),{'state','network_guard','blocks'})
         self.assertEqual((data['state'],data['network_guard']),('REVIEW_REQUIRED','linux_no_new_sockets'))
         return data['blocks'][0]
+    def test_cli_guard_stops_before_parser_without_isolation(self):
+        valid=self.file('.json',json.dumps({'name': MARKER}))
+        with patch.object(structured_review,'require_no_egress',side_effect=RuntimeError), \
+             patch.object(structured_review,'inspect') as parse, \
+             patch.object(sys,'argv',[str(CLI),str(valid),'--layout','pairs']), \
+             patch('sys.stderr',new_callable=io.StringIO) as err:
+            self.assertEqual(structured_review.main(),2)
+            parse.assert_not_called()
+            self.assertEqual(err.getvalue().splitlines(),
+                             ['BLOCKED_REVIEW_REQUIRED: verified Linux network isolation is unavailable.'])
+        if not sys.platform.startswith('linux'):
+            r=subprocess.run([sys.executable,str(CLI),str(valid),'--layout','pairs'],
+                             capture_output=True,text=True,encoding='utf-8',timeout=12)
+            self.assertEqual((r.returncode,r.stdout),(2,''))
+            self.assertEqual(r.stderr.splitlines(),
+                             ['BLOCKED_REVIEW_REQUIRED: verified Linux network isolation is unavailable.'])
+
     def table(self,path):
         self.assertEqual(self.call(path,'columns'),{'columns':EXPECTED,'rows':[[HIDE]*4,[HIDE]*4]})
     def fields(self,path,cats):

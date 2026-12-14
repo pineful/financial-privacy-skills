@@ -1,7 +1,9 @@
 """Synthetic local review: decisions are exact, never outgoing waivers."""
 import json
 import os
+import re
 from pathlib import Path
+from hashlib import sha256
 import shutil
 import subprocess
 import sys
@@ -13,6 +15,7 @@ from openpyxl import Workbook, load_workbook
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from identity_residual_review import candidate_fragments, classify_candidates, UnresolvedIdentity
 from reversible_file import restore_bytes, make_mask
+from ai_handoff import Handoff, MAX_BYTES, dispatch
 
 CLI=Path(__file__).resolve().parents[1]/'scripts'/'privacy.py'
 AMBIGUOUS='협의 251128 / 일련 번호 7340286'
@@ -61,29 +64,46 @@ class IdentityPairReviewCLI(unittest.TestCase):
                         self.assertFalse(r,enclosing)
             self.assertFalse(list(candidate_fragments(f'{day} 2025-11-28 / {code} 1340286')))
 
-    def test_wrong_field_entries_and_markdown_do_not_create_copies(self):
+    def assert_masked_roundtrip_and_safe_receiver(self, text, original_parts):
+        raw = text.encode()
+        masked, mapping = make_mask(raw, '.txt', 'auto', prompt=True)
+        self.assertEqual(restore_bytes(masked,mapping),raw)
+        visible = re.sub(rb'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END', b'', masked)
+        for part in original_parts:
+            self.assertNotIn(part.encode(), visible)
+        dest = 'selected-ai:synthetic-capture'
+        received = []
+        payload = json.dumps({'destination':dest,'prompt':masked.decode(),'books':[]},
+                             ensure_ascii=False).encode()
+        proof = sha256(payload).hexdigest()
+        dispatch(Handoff(payload,proof),proof,dest,received.append,full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(received, [payload])
+
+    def test_wrong_field_entries_and_markdown_mask_even_without_explicit_review(self):
         for text in ('가입일 820707 / 고객번호 1456789',
                      '고객번호 1456789 / 가입일 820707',
                      '**820707**-**1456789**','__820707__-__1456789__'):
             with self.subTest(text=text):
-                with self.assertRaises(UnresolvedIdentity):
-                    make_mask((text+'\n전화 '+PHONE).encode(),'.txt','auto',prompt=True)
+                self.assert_masked_roundtrip_and_safe_receiver(text+'\n전화 '+PHONE,
+                                                              ('820707','1456789',PHONE))
                 self.assertEqual({text[a:b] for a,b in candidate_fragments(text)},
                                  {'820707','1456789'})
 
     def test_punctuation_groups_do_not_bypass_required_fragments(self):
         for sep in ('…','‥','⋯'):
             text=f'수기 메모 25{sep}1128 / 7340{sep}286'
-            with self.assertRaises(UnresolvedIdentity):
-                make_mask(text.encode(),'.txt','auto',prompt=True)
+            self.assert_masked_roundtrip_and_safe_receiver(text, ('1128','7340','286'))
             explicit=f'주민등록번호 앞부분 89{sep}1301 / 뒷부분 7130{sep}042'
             self.assertTrue(list(candidate_fragments(explicit)))
+            with self.assertRaises(UnresolvedIdentity):
+                make_mask(explicit.encode(),'.txt','auto',prompt=True)
 
     def test_metadata_only_and_stale_or_unselected_fail_closed(self):
         src=self.root/'source.txt'
         src.write_text(AMBIGUOUS+'\n'+SECOND+'\n전화 '+PHONE,encoding='utf-8')
         out=self.root/'review'
-        self.cli('mask-prompt',src,'--output-dir',out,error='E22')
+        self.assert_masked_roundtrip_and_safe_receiver(src.read_text(encoding='utf-8'),
+                                                      ('251128','7340286','240320','6319205',PHONE))
         plan=self.cli('review-identity-pairs',src,'--prompt')
         self.assertEqual([a['number'] for a in plan['locations']],[1,2])
         self.assertEqual(plan['locations'][0]['parts'][0]['line'],1)

@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 from customer_label_review import CustomerLabelReview
 from identity_pair_review import IdentityPairReview
-from identity_residual_review import UnresolvedIdentity, require_covered
+from identity_residual_review import UnresolvedIdentity, shape_only_masks
 from ko_text_review import AMOUNT_FIELD, DOCUMENT_ID, GENERAL_PRODUCTS, count_uncertain_customer_names, local_candidates, imported_candidates
 from local_no_egress import SafeArguments, require_no_egress
 from structured_review import field, normalize
@@ -70,7 +70,9 @@ def read_regular(p, limit, private=False):
         p = require_local(p)
         if private:
             check_private(p.parent)
-            check_private(p)
+            # Distinguish a missing leaf from a bad ACL only after the
+            # parent is verified private. Existing leaves still require ACL checks.
+            check_private(p, report_missing=True)
     fd = os.open(p, os.O_RDONLY | getattr(os, 'O_BINARY', 0)
                  | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(fd, 'rb') as inp:
@@ -510,7 +512,7 @@ def make_mask(raw,suffix,layout,extra=None,*,address_policy='mask',prompt=False,
     hits=merged_hits(hits)
     if suffix in ('.txt','.md','.markdown'):
         if identity_review is None:
-            require_covered(s,hits)
+            hits=merged_hits(hits+shape_only_masks(s,hits))
         else:
             hits=merged_hits(hits+identity_review.apply(s,hits,offset=bom))
             identity_review.finish()
@@ -576,7 +578,7 @@ def make_xlsx_mask(raw, layout, *, stats=None, mask_amounts=False, review_note_s
             if customer_review.preview:
                 return ""
         if identity_review is None:
-            require_covered(text,hits,location)
+            hits=merged_hits(hits+shape_only_masks(text,hits,location))
         else:
             hits=merged_hits(hits+identity_review.apply(text,hits,location))
         for a, b, _ in hits:

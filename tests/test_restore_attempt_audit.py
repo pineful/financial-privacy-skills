@@ -36,8 +36,22 @@ class RestoreAttemptAudit(unittest.TestCase):
             root = Path(d).resolve()
             output = root/'private-output.txt'
             m = root/'private-masked.txt'
-            receipt = root/'private-receipt.age'
+            unprotected = root/'private-receipt.age'
+            vault = root/'fixture-vault'
+            setup = self.run_cli('setup-local-audit', vault)
+            self.assertEqual(setup.returncode, 0, setup.stderr)
+            receipt = vault/unprotected.name
             edited = root/'private-edited.txt'
+            if sys.platform == 'win32':
+                audit = root/'acl-hold'
+                self.assertEqual(self.run_cli('setup-local-audit', audit).returncode, 0)
+                p = self.run_cli('restore', m, unprotected, '--output', output,
+                                 '--restore-audit-dir', audit, '--confirm-local-restore')
+                self.assertEqual(p.returncode, 2)
+                self.assertIn('E09', p.stderr)
+                self.assertNotIn('private-', p.stderr)
+                self.assertFalse(output.exists())
+                self.assert_records(audit, 'restore', 'failed')
             for operation, args in (
                 ('restore', [m, receipt]),
                 ('restore-result', [edited, '--pair', m, receipt, '--approval-digest', '0'*64]),
