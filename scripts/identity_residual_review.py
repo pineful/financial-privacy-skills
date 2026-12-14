@@ -259,15 +259,17 @@ STRONG_POSITION_END = re.compile(r'(?:뒤|뒷|끝|마지막|나머지|후반)(?:
 PAIR_UNIT = re.compile(r'[^\S\r\n]*(?:원|건|점|(?ai:KRW))(?=$|\W)')
 
 
-# A field must directly own a value. Date roles are semantic; the code/number
-# suffix recognizes new internal field names without enumerating those names.
+# Field names inform local review, never approve raw outbound data. The
+# final Korean field suffix matters, not a dictionary of workplace activities.
 FIELD_LEAD = rf"(?<![\w])"
 FIELD_END = rf"""(?:{H}*(?:[:=|｜]|[\[({{"'「【]))*{H}*$"""
+KOREAN_FIELD = rf'[가-힣]{{1,14}}(?:{H}+[가-힣]{{1,14}})?{H}*'
 DATE_FIELD = re.compile(
-    rf'{FIELD_LEAD}(?:[가-힣]{{1,12}}{H}+)?(?:가입|접수|계약|거래|만기|처리|이체|갱신|해지|신청|개시|정산|납입|실행|방문|예약|등록|결제|발행|개설|종료)'
-    rf'{H}*(?:일자|일|날짜){FIELD_END}')
+    rf'{FIELD_LEAD}(?:{KOREAN_FIELD}(?:일자|일|날짜)|일자|날짜|(?ai:[a-z]{{2,18}}{H}+date)){FIELD_END}')
 NUMBER_FIELD = re.compile(
-    rf'{FIELD_LEAD}(?P<label>[가-힣]{{1,14}}(?:{H}+[가-힣]{{1,14}})?{H}*(?:번호|식별자|코드)|계좌|사번|(?ai:(?:customer|account|ticket|document|transaction|approval){H}+(?:id|no\.?|number|code))){FIELD_END}')
+    rf'{FIELD_LEAD}(?:{KOREAN_FIELD}(?:번호|식별자|코드)|계좌|사번|(?ai:(?:customer|account|ticket|document|transaction|approval){H}+(?:id|no\.?|number|code))){FIELD_END}')
+QUANTITY_FIELD = re.compile(
+    rf'{FIELD_LEAD}(?:{KOREAN_FIELD})?(?:금액|건수|한도|잔액|수수료){FIELD_END}')
 # Absence is not a proof of safety; it is only a prerequisite to use the
 # two-owner exception or to ask for local, exact human classification.
 IDENTITY_HINT = re.compile(
@@ -327,26 +329,24 @@ def _shape_pairs(scan):
             if any(PAIR_UNIT.match(scan,c[1]) or c[4][0] in ('money','count_unit')
                    for c in (front,back)):
                 return False
-        # Values on separate lines or grouped internally are never cleared by
-        # this shortcut. A known identity cue vetoes even well-formed labels.
-        named_date = DATE_FIELD.search(front[5])
-        named_number = NUMBER_FIELD.search(back[5])
-        if (left is front and named_date and named_number and not IDENTITY_HINT.search(context(left,right))
-                and not LINE_BREAK.search(gap) and FIELD_DIVIDER.search(gap)
-                and len(front[3]) == len(back[3]) == 1
-                and all(c.isdecimal() for c in scan[front[0]:front[1]]+scan[back[0]:back[1]])):
-            return False
         return True
+
+    def fields(front,back):
+        return bool(DATE_FIELD.search(front[5])), bool(
+            NUMBER_FIELD.search(back[5]) or QUANTITY_FIELD.search(back[5]))
 
     def reviewable(front,back):
         left,right=sorted((front,back),key=lambda c:c[0])
-        # A deliberate operator decision is available only for two distinct,
-        # clean numeric fields with local ownership evidence. An ID marker
-        # on a preceding nearby line also disqualifies the override.
-        return (front is left and len(LINE_BREAK.findall(scan[left[1]:right[0]])) <= 1
-                and FIELD_DIVIDER.search(scan[left[1]:right[0]])
+        gap=scan[left[1]:right[0]]
+        named_date, named_value = fields(front,back)
+        # Two adjacent owned fields can be reviewed regardless of ordering or
+        # a punctuation delimiter. Weak single-field evidence still needs a
+        # visible delimiter in the usual order. Neither can override ID cues.
+        return (len(LINE_BREAK.findall(gap)) <= 1
                 and not IDENTITY_HINT.search(context(left,right))
-                and (DATE_FIELD.search(front[5]) or NUMBER_FIELD.search(back[5]))
+                and (named_date and named_value
+                     or front is left and FIELD_DIVIDER.search(gap)
+                     and (named_date or named_value))
                 and len(front[3]) == len(back[3]) == 1
                 and all(c.isdecimal() for c in scan[front[0]:front[1]]+scan[back[0]:back[1]]))
 
@@ -368,9 +368,17 @@ def _shape_pairs(scan):
     for left,right in zip(candidates,candidates[1:]):
         front,back=(left,right) if len(left[2])==6 else (right,left)
         if (len(front[2])==6 and len(back[2])==7
-                and (front is left or positions(front,back) or RECORD.search(front[5]+back[5]))
+                and (front is left or all(fields(front,back)) or positions(front,back)
+                     or RECORD.search(front[5]+back[5]))
                 and eligible(front,back)):
             yield tuple((a,b) for group in (left[3],right[3]) for a,b,_ in group), bool(reviewable(front,back))
+
+
+# Balanced Markdown formatting is not part of a digit run. Neutralize
+# only matching markers wrapped around a numeric unit; preserve offsets,
+# and do not reinterpret unbalanced star-masked identifier fragments.
+MARKDOWN_NUMBER = re.compile(
+    r'(?<![*_])(?P<mark>\*{1,3}|_{1,3})(?P<digits>\d{6,13})(?P=mark)(?![*_])')
 
 
 def classify_candidates(text):
@@ -379,6 +387,8 @@ def classify_candidates(text):
     # Only one-codepoint representation, preserving source coordinates.
     scan = ''.join(str(unicodedata.digit(c)) if unicodedata.category(c)=='No'
                    and unicodedata.digit(c,None) is not None else c for c in scan)
+    scan = MARKDOWN_NUMBER.sub(lambda m: " " * len(m["mark"]) + m["digits"]
+                               + " " * len(m["mark"]), scan)
     mandatory=set(_labelled_fragments(scan))
     optional=[]
     for spans, reviewable in _shape_pairs(scan):

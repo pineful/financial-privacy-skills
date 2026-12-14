@@ -11,7 +11,7 @@ import unittest
 from openpyxl import Workbook, load_workbook
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from identity_residual_review import candidate_fragments, UnresolvedIdentity
+from identity_residual_review import candidate_fragments, classify_candidates, UnresolvedIdentity
 from reversible_file import restore_bytes, make_mask
 
 CLI=Path(__file__).resolve().parents[1]/'scripts'/'privacy.py'
@@ -42,13 +42,34 @@ class IdentityPairReviewCLI(unittest.TestCase):
             return None
         return json.loads(r.stdout)
 
-    def test_explicit_business_fields_do_not_trigger_e22(self):
-        for date,code in [('결제 일자','대사번호'),('개설일','지급 식별자'),
-                          ('정산일','보증 관리코드'),('방문 날짜','ticket ID')]:
-            text=f'{date} [251128] / {code}: 7340286'
-            self.assertEqual(list(candidate_fragments(text)),[],text)
-            for enclosing in ('신분 번호 '+text,text+' (본인 확인)', 'RRN 확인\n'+text):
-                self.assertTrue(list(candidate_fragments(enclosing)),enclosing)
+    def test_business_labels_do_not_authorize_id_shaped_raw_values(self):
+        for day,code in [('결제 일자','대사번호'),('개설일','지급 식별자'),
+                         ('정산일','보증 관리코드'),('방문 날짜','ticket ID'),
+                         ('분실일','환전 금액'),('보험기준일','발송 건수')]:
+            for text in (f'{day} [251128] / {code}: 7340286',
+                         f'- {day} 251128\n- {code} 7340286',
+                         f'{day} 251128 {code} 7340286',
+                         f'{code} 7340286 / {day} 251128'):
+                with self.subTest(text=text):
+                    mandatory, review = classify_candidates(text)
+                    self.assertFalse(mandatory)
+                    self.assertEqual(len(review),1)
+                    self.assertEqual({text[a:b] for a,b in review[0]}, {'251128','7340286'})
+                    for enclosing in ('신분 번호 '+text,text+' (본인 확인)', 'RRN 확인\n'+text):
+                        m,r = classify_candidates(enclosing)
+                        self.assertTrue(m,enclosing)
+                        self.assertFalse(r,enclosing)
+            self.assertFalse(list(candidate_fragments(f'{day} 2025-11-28 / {code} 7340286')))
+
+    def test_wrong_field_entries_and_markdown_do_not_create_copies(self):
+        for text in ('가입일 820707 / 고객번호 1456789',
+                     '고객번호 1456789 / 가입일 820707',
+                     '**820707**-**1456789**','__820707__-__1456789__'):
+            with self.subTest(text=text):
+                with self.assertRaises(UnresolvedIdentity):
+                    make_mask((text+'\n전화 '+PHONE).encode(),'.txt','auto',prompt=True)
+                self.assertEqual({text[a:b] for a,b in candidate_fragments(text)},
+                                 {'820707','1456789'})
 
     def test_punctuation_groups_do_not_bypass_required_fragments(self):
         for sep in ('…','‥','⋯'):
@@ -86,7 +107,8 @@ class IdentityPairReviewCLI(unittest.TestCase):
             with self.subTest(ext=ext):
                 src=self.root/('source.'+ext)
                 out=self.root/('preview-'+ext)
-                strings=[AMBIGUOUS,SECOND,'전화 '+PHONE]
+                structured='- 분실일 251128\n- 발송 건수 7340286'
+                strings=[structured,SECOND,'전화 '+PHONE]
                 if ext=='xlsx':
                     b=Workbook()
                     ws=b.active
@@ -115,7 +137,7 @@ class IdentityPairReviewCLI(unittest.TestCase):
                     b.close()
                 else:
                     masked=p.read_text(encoding='utf-8')
-                self.assertIn(AMBIGUOUS,masked)
+                self.assertIn(structured,masked)
                 for raw in ('240320','6319205',PHONE):
                     self.assertNotIn(raw,masked)
                 restored=self.root/('restored.'+ext)

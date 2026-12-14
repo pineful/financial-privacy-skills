@@ -184,6 +184,10 @@ class AITest(unittest.TestCase):
             '유선 협의 251128 / 일련 번호 7340286',
             '유선 협의 25…1128 / 7340…286',
             '실명 확인 후 갱신일 251128 / 일련 번호 7340286',
+            '갱신일 251128 / 일련 번호 7340286',
+            '가입일 820707 / 고객번호 1456789',
+            '고객번호 1456789 / 가입일 820707',
+            '**820707**-**1456789**',
         ):
             with patch.dict(os.environ,self.env):
                 ticket=prepare_pairs(prompt,DEST,self.pairs,POLICY)
@@ -191,7 +195,7 @@ class AITest(unittest.TestCase):
                 dispatch(ticket,ticket.approval_digest,DEST,reports.append,full_input_byte_limit=MAX_BYTES)
         self.assertEqual(reports,[])
         with patch.dict(os.environ,self.env):
-            ticket=prepare_pairs('갱신일 251128 / 일련 번호 7340286',DEST,self.pairs,POLICY)
+            ticket=prepare_pairs('갱신일 2025-11-28 / 일련 번호 7340286',DEST,self.pairs,POLICY)
         dispatch(ticket,ticket.approval_digest,DEST,reports.append,full_input_byte_limit=MAX_BYTES)
         self.assertEqual(reports,[ticket.outbound])
 
