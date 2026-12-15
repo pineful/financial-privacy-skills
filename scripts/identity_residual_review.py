@@ -84,6 +84,10 @@ KOREAN_CALENDAR = (
     rf'(?P<month>{CAL_DIGIT}{{1,2}}){H}*월{H}*(?P<day>{CAL_DIGIT}{{1,2}}){H}*일(?!\w)'
 )
 CHUNK = re.compile(rf'(?P<korean_calendar>{KOREAN_CALENDAR})|(?P<calendar>(?<!\d){LONG_FORM}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}')
+# Keep ordinary chunks unchanged. Only an immediate rear-position label
+# can introduce the extra pair-only numeric token; never read mask tokens.
+PAIR_LATIN_TAIL = rf'(?<![A-Za-z\d*●•_])[\d*xX●•](?:{IGNORABLE}*[\d*xX●•])*(?=[A-Za-z])'
+PAIR_CHUNK = re.compile(rf'(?P<korean_calendar>{KOREAN_CALENDAR})|(?P<calendar>(?<!\d){LONG_FORM}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}|(?P<rear_glued>{PAIR_LATIN_TAIL})')
 LINE_BREAK = re.compile(r'\r\n|\r|\n')
 # A declared width after a label ("생년 6 990228", "생년월일(6) 990228").
 WIDTH_DIGIT = re.compile(r'(?:(?<=[^\W\d_][^\S\r\n])|(?<=[^\W\d_]\())[678](?=\)*(?:[^\S\r\n]|[:：=>\-—–])*\d{6})')
@@ -118,7 +122,14 @@ def _logical(raw):
 def _number_groups(text, start, end, *, pair_scan=False):
     """Collect normalized numeric units, but retain exact raw coordinates."""
     group = []
-    for m in CHUNK.finditer(text,start,end):
+    for m in (PAIR_CHUNK if pair_scan else CHUNK).finditer(text,start,end):
+        if m.lastgroup == 'rear_glued':
+            boundary = m.start()
+            if group and _joinable(text[group[-1][1]:boundary], pair_scan=True):
+                boundary = group[0][0]
+            same_line = LINE_BREAK.split(text[max(start,boundary-PAIR_CHARS):boundary])[-1]
+            if not REAR_ID_POSITION.search(same_line):
+                continue
         if m.lastgroup == 'korean_calendar':
             year, month, day = (_logical(m[g]) for g in ('year', 'month', 'day'))
             number = f'{year}{int(month):02}{int(day):02}'
@@ -296,6 +307,10 @@ PAIR_SECTIONS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s|---+\s)')
 PAIR_HEADINGS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s)')
 STRONG_POSITION_START = re.compile(rf'{FRONT_POSITION}{POSITION_DECORATION}$')
 STRONG_POSITION_END = re.compile(rf'{BACK_POSITION}{POSITION_DECORATION}$')
+# Only an ID-shaped rear word ("뒤", "뒷부분", "뒤 7자리"), not "나머지" or
+# "마지막", which also name remaining or final amounts.
+REAR_ID_POSITION = re.compile(
+    rf'{_position(r"(?:뒤|뒷|(?ai:back)\b)", "7|일곱|(?ai:seven)")}{POSITION_DECORATION}$')
 # A complete formatted domestic telephone number is a separate unit, not a
 # source of six/seven-digit fragments for the pair scan.
 PHONE_SEP = rf'{H}*[-./−‐‑–—]{H}*'
@@ -375,6 +390,14 @@ def _shape_pairs(scan):
         return (STRONG_POSITION_START.search(front[5])
                 and STRONG_POSITION_END.search(back[5]))
 
+    def labelled_rear(front, back):
+        # A rear value labelled immediately by its ID position ("뒷부분", "뒤 7자리")
+        # after a birth- or front-labelled value belongs to the ID. A unit
+        # written after it ("원", "KRW") cannot reclassify that labelled rear.
+        return bool(REAR_ID_POSITION.search(back[5])
+                    and (STRONG_POSITION_START.search(front[5])
+                         or BIRTH_FIELD.search(front[5])))
+
     def intervening_seven_digit(candidate):
         a,b,number,_,owner,prefix = candidate
         if len(number) != 7 or owner[0] in ('other', 'phone'):
@@ -413,7 +436,8 @@ def _shape_pairs(scan):
         if (front[4][0] in ('other', 'phone') or back[4][0] in ('other', 'phone')
                 or REAR_NAMED_FIELD.search(lead) or QUANTITY_FIELD.search(lead)
                 or REAR_BUSINESS_QUALIFIER.match(scan,back[1])
-                or any(PAIR_UNIT.match(scan, item[1]) for item in (front, back))):
+                or PAIR_UNIT.match(scan, front[1])
+                or (PAIR_UNIT.match(scan, back[1]) and not labelled_rear(front, back))):
             return False
         return True
 
@@ -454,8 +478,9 @@ def _shape_pairs(scan):
         # A positively typed unit at either component, without explicit
         # split roles, distinguishes independent amounts/counts from IDs.
         if not positions(front,back):
+            unit_checked = (front,) if labelled_rear(front,back) else (front,back)
             if any(PAIR_UNIT.match(scan,c[1]) or c[4][0] in ('money','count_unit')
-                   for c in (front,back)):
+                   for c in unit_checked):
                 return False
         return True
 

@@ -70,6 +70,54 @@ class IdentityFollowupTest(unittest.TestCase):
                              full_input_byte_limit=MAX_BYTES)
                     self.assertEqual(received, [payload])
 
+    def test_labelled_rear_preserves_identity_protection_with_value_suffixes(self):
+        front, rear = "870925", "2320008"
+        grouped = f"{int(rear):,}"
+        variants = (
+            ("뒷자리", grouped, " 원"),
+            ("뒷부분", grouped, "원"),
+            ("뒤 7자리", grouped, " KRW"),
+            ("뒷번호:", grouped, "won"),
+            ("back:", rear, "abc"),
+        )
+        for label, value, suffix in variants:
+            for gap in ([], ["서류 확인"] * 5):
+                with self.subTest(label=label, suffix=suffix, gap=len(gap)):
+                    raw = "\n".join([f"생년월일 {front}", *gap,
+                                      f"{label} {value}{suffix}"]).encode()
+                    masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                    self.assertNotIn(front.encode(), masked)
+                    self.assertNotIn(value.encode(), masked)
+                    self.assertEqual(restore_bytes(masked, mapping), raw)
+                    payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                                          "books": []}, ensure_ascii=False).encode()
+                    digest = hashlib.sha256(payload).hexdigest()
+                    received = []
+                    dispatch(Handoff(payload, digest), digest, DEST, received.append,
+                             full_input_byte_limit=MAX_BYTES)
+                    self.assertEqual(received, [payload])
+
+    def test_ordinary_suffixes_do_not_create_new_identity_pairs(self):
+        cases = (
+            ("생년월일 760229", "나머지 1500000원", "1500000원"),
+            ("가입일 251128", "상품코드 1234567AB", "1234567AB"),
+            ("계약일 2025-11-28", "주문 7123456KR", "7123456KR"),
+            ("계약금 앞부분 500,000원", "잔금 뒷부분 1,234,567원", "1,234,567원"),
+        )
+        for date_or_value, field, keep in cases:
+            with self.subTest(field=field):
+                raw = f"Email: test@example.invalid\n{date_or_value} / {field}".encode()
+                masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                self.assertIn(keep.encode(), masked)
+                self.assertEqual(restore_bytes(masked, mapping), raw)
+                payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                                      "books": []}, ensure_ascii=False).encode()
+                digest = hashlib.sha256(payload).hexdigest()
+                received = []
+                dispatch(Handoff(payload, digest), digest, DEST, received.append,
+                         full_input_byte_limit=MAX_BYTES)
+                self.assertEqual(received, [payload])
+
     def test_soft_identity_context_and_guard_only_values_make_safe_copy(self):
         for example, secrets in (
             ("휴면계좌 해지 요청(본인 내점) 해지일 251214 해지 금액 1234567", ("251214", "1234567")),
