@@ -68,8 +68,12 @@ jobs:
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_local_job_broker.py -v
       - name: Compare identity disclosure and work stoppage against frozen cases
         run: python evaluation/ci/fail_on_network.py python evaluation/ci/identity_regressions.py
-      - name: Measure deterministic generated identity and business cases (diagnostic)
-        run: python evaluation/ci/fail_on_network.py python evaluation/ci/generated_identity_diagnostic.py --seeds 1 2 3 --count 400
+      - name: Check fixed generated cohorts and measure a replayable rolling cohort
+        env:
+          DIAGNOSTIC_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python evaluation/ci/fail_on_network.py python evaluation/ci/generated_identity_diagnostic.py \
+            --seeds 1 2 3 --count 400 --enforce-fixed-baseline --extra-seed "$((1000000000 + DIAGNOSTIC_RUN_NUMBER))"
       - name: Verify final 1000 synthetic records on Python route without sockets
         env:
           PRIVACY_NATIVE_REQUIRE_AGE: '1'

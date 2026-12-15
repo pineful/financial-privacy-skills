@@ -1,8 +1,7 @@
-"""Deterministic supplemental synthetic diagnostic; no provider or real data.
+"""Offline synthetic diagnostic and optional fixed-cohort regression check.
 
-Disclosures are measured but not tolerated by changing the existing frozen
-gate. This diagnostic deliberately does not gate known baseline counts.
-Infrastructure errors, restoration errors, and broken control routes fail.
+The fixed cohort measures existing residuals, not release readiness. The
+rolling sample is diagnostic; its exact replay seed is written to the report.
 Reports contain seed, aggregate counts, and generated case IDs only.
 """
 import argparse
@@ -21,6 +20,16 @@ from identity_residual_review import UnresolvedIdentity
 from reversible_file import make_mask, restore_bytes
 
 VERSION = 1
+FIXED_COUNT = 400
+# Version 1 cohorts, measured against 27bc221. Lower after verified
+# improvements; an existing positive ceiling is not a release exemption.
+FIXED_CEILINGS = {
+    1: {'sink_front': 71, 'sink_rear': 133, 'sink_any': 149},
+    2: {'sink_front': 75, 'sink_rear': 127, 'sink_any': 144},
+    3: {'sink_front': 81, 'sink_rear': 144, 'sink_any': 165},
+}
+MAX_BUSINESS_HIDDEN = 110
+DEFAULT_SEEDS = tuple(FIXED_CEILINGS)
 DEST = 'evaluation/offline-generated'
 FRONTS = ('생년월일', '생일', '출생일', '주민번호 앞자리', '앞 6자리', '앞자리',
           '첫 6자리', '앞쪽 번호', '앞 번호', 'DOB', 'Birth date', 'birthday',
@@ -156,15 +165,52 @@ def run(seed, count):
                 counts={k: dict(v) for k, v in counts.items()}, findings=findings)
 
 
+def check_fixed_cohort(result):
+    """Fail closed on missing observations or regression in the frozen cohort."""
+    seed = result['seed']
+    identity = result['counts']['identity']
+    business = result['counts']['business']
+    issues = []
+    if result['generator_version'] != VERSION or identity.get('total') != FIXED_COUNT:
+        issues.append('wrong identity cohort')
+    expected_business = FIXED_COUNT // 2
+    if business.get('total') != expected_business or business.get('received') != expected_business:
+        issues.append('business controls held before receiver')
+    if business.get('value_hidden', 0) + business.get('value_preserved', 0) != expected_business:
+        issues.append('incomplete business observations')
+    if business.get('value_hidden', 0) > MAX_BUSINESS_HIDDEN:
+        issues.append(f"business value_hidden={business['value_hidden']} > {MAX_BUSINESS_HIDDEN}")
+    for metric, maximum in FIXED_CEILINGS[seed].items():
+        value = identity.get(metric)
+        if value is None or not 0 <= value <= maximum:
+            issues.append(f'{metric}={value} outside 0..{maximum}')
+    return [f'seed {seed}: {issue}' for issue in issues]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--seeds', nargs='+', type=int, default=(1, 2, 3))
-    ap.add_argument('--count', type=int, default=400)
+    ap.add_argument('--seeds', nargs='+', type=int, default=DEFAULT_SEEDS)
+    ap.add_argument('--count', type=int, default=FIXED_COUNT)
+    ap.add_argument('--enforce-fixed-baseline', action='store_true')
+    ap.add_argument('--extra-seed', type=int, help='diagnostic-only replay seed')
     args = ap.parse_args()
     if not 2 <= args.count <= 2000 or not 1 <= len(args.seeds) <= 10:
         ap.error('choose 2–2000 cases per seed and 1–10 seeds')
+    if args.enforce_fixed_baseline and (
+            args.count != FIXED_COUNT or tuple(args.seeds) != DEFAULT_SEEDS):
+        ap.error('fixed baseline requires seeds 1 2 3 with 400 cases per seed')
+    if args.extra_seed is not None and args.extra_seed in args.seeds:
+        ap.error('extra seed must differ from the fixed replay seeds')
+    failures = []
     for seed in args.seeds:
-        print(json.dumps(run(seed, args.count), sort_keys=True))
+        result = run(seed, args.count)
+        print(json.dumps(result, sort_keys=True))
+        if args.enforce_fixed_baseline:
+            failures.extend(check_fixed_cohort(result))
+    if args.extra_seed is not None:
+        print(json.dumps(run(args.extra_seed, args.count), sort_keys=True))
+    if failures:
+        sys.exit('generated masking regression: ' + '; '.join(failures))
 
 
 if __name__ == '__main__':
