@@ -12,7 +12,9 @@ from identity_pair_review import IdentityPairReview
 from identity_residual_review import UnresolvedIdentity
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes, restore_workbook
 from openpyxl import Workbook, load_workbook
-from evaluation.ci.identity_layout_cases import ordinary_layouts, protected_layouts
+from evaluation.ci.identity_layout_cases import (
+    multi_record_and_wrapped_layouts, ordinary_layouts, protected_layouts,
+)
 
 DEST = "selected-ai:synthetic-capture"
 
@@ -122,7 +124,9 @@ class IdentityFollowupTest(unittest.TestCase):
     def test_frozen_layouts_cover_source_digits_and_reach_mock_receiver(self):
         layouts = list(protected_layouts())
         self.assertEqual(len(layouts), 150)
-        for case, (kind, note, values) in enumerate(layouts):
+        additional = list(multi_record_and_wrapped_layouts())
+        self.assertEqual(len(additional), 54)
+        for case, (kind, note, values) in enumerate(layouts + additional):
             with self.subTest(case=case, kind=kind):
                 raw = note.encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)

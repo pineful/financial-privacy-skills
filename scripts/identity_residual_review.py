@@ -126,6 +126,20 @@ def _logical(raw):
                    if c.isdecimal() or c in KOREAN_DIGITS or c in '*xX●•')
 
 
+WRAP_GAP = re.compile(r'[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*')
+
+
+def _wrapped_rear(text, start, group, nxt, number):
+    """A rear labelled on its own line may wrap once onto the next line."""
+    if not WRAP_GAP.fullmatch(text, group[-1][1], nxt):
+        return False
+    have = sum(len(p[2]) for p in group)
+    if have >= 7 or have + len(number) != 7:
+        return False
+    line = LINE_BREAK.split(text[max(start, group[0][0]-PAIR_CHARS):group[0][0]])[-1]
+    return bool(REAR_ID_POSITION.search(line))
+
+
 def _number_groups(text, start, end, *, pair_scan=False):
     """Collect normalized numeric units, but retain exact raw coordinates."""
     group = []
@@ -162,8 +176,9 @@ def _number_groups(text, start, end, *, pair_scan=False):
                 group = []
             continue
         if group and not _joinable(text[group[-1][1]:m.start()],pair_scan):
-            yield group
-            group = []
+            if not (pair_scan and _wrapped_rear(text, start, group, m.start(), number)):
+                yield group
+                group = []
         if m.lastgroup == 'calendar':
             # An invalid date presentation does not claim this token.
             group.extend((m.start()+k,m.start()+k+len(t[0]),_logical(t[0]))
@@ -370,6 +385,8 @@ def _shape_pairs(scan):
 
     candidates = []
     force_mask = set()
+    # Values already taken by an ID pair are not unclaimed neighbours.
+    claimed = set()
     cursor = 0
     # Scan each region separately so no synthetic candidate can straddle a phone.
     phones = tuple(PAIR_PHONE.finditer(scan))
@@ -408,6 +425,8 @@ def _shape_pairs(scan):
     def intervening_seven_digit(candidate):
         a,b,number,_,owner,prefix = candidate
         if len(number) != 7 or owner[0] in ('other', 'phone'):
+            return False
+        if candidate[:2] in claimed:
             return False
         # Only an unclaimed value can be the nearer rear of this front. A value
         # with a money unit, or a non-identity label on its own line, is
@@ -543,21 +562,29 @@ def _shape_pairs(scan):
     # A date or other number between the halves must not hide a distant
     # pair: pair a lone 7-digit back with the nearest eligible front.
     paired = {c[:2] for left,right,front,back in adjacent for c in (front,back)}
+    claimed.update(paired)
     for i,back in enumerate(candidates):
         if len(back[2]) != 7 or back[:2] in paired:
             continue
+        blocked = set()
         for j in sorted((j for j in range(len(candidates)) if abs(j-i) > 1),
                         key=lambda j: abs(j-i)):
+            if (j > i) in blocked:
+                continue
             front = candidates[j]
             lo,hi = sorted((i,j))
             if any(intervening_seven_digit(c) for c in candidates[lo+1:hi]):
-                break  # another 7-digit value is closer; don't skip over it
+                # Another 7-digit value is closer on this side; don't skip
+                # over it, but keep looking on the other side.
+                blocked.add(j > i)
+                continue
             if not LINE_BREAK.search(scan[min(front[1],back[1]):max(front[0],back[0])]):
                 continue
             if (len(front[2]) in (6,8) and extended_positions(front,back,True)
                     and eligible(front,back)):
                 left,right = sorted((front,back),key=lambda c:c[0])
                 force_mask.add((front[:2], back[:2]))
+                claimed.add(back[:2])
                 adjacent.append((left,right,front,back))
                 break
     forward_members = {c[:2] for left,right,front,_ in adjacent if front is left
