@@ -12,6 +12,7 @@ from identity_pair_review import IdentityPairReview
 from identity_residual_review import UnresolvedIdentity
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes, restore_workbook
 from openpyxl import Workbook, load_workbook
+from evaluation.ci.identity_layout_cases import ordinary_layouts, protected_layouts
 
 DEST = "selected-ai:synthetic-capture"
 
@@ -109,6 +110,48 @@ class IdentityFollowupTest(unittest.TestCase):
                 raw = f"Email: test@example.invalid\n{date_or_value} / {field}".encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)
                 self.assertIn(keep.encode(), masked)
+                self.assertEqual(restore_bytes(masked, mapping), raw)
+                payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                                      "books": []}, ensure_ascii=False).encode()
+                digest = hashlib.sha256(payload).hexdigest()
+                received = []
+                dispatch(Handoff(payload, digest), digest, DEST, received.append,
+                         full_input_byte_limit=MAX_BYTES)
+                self.assertEqual(received, [payload])
+
+    def test_frozen_layouts_cover_source_digits_and_reach_mock_receiver(self):
+        layouts = list(protected_layouts())
+        self.assertEqual(len(layouts), 150)
+        for case, (kind, note, values) in enumerate(layouts):
+            with self.subTest(case=case, kind=kind):
+                raw = note.encode()
+                masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                covered = set()
+                displacement = 0
+                for slot in mapping["slots"]:
+                    original, replacement = slot["original"], slot["replacement"]
+                    start = slot["pos"] + displacement
+                    covered.update(range(start, start + len(original)))
+                    displacement += len(original) - len(replacement)
+                for value in values:
+                    start = note.index(value)
+                    self.assertTrue(all(start + i in covered
+                                        for i, ch in enumerate(value) if ch.isdecimal()))
+                self.assertEqual(restore_bytes(masked, mapping), raw)
+                payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                                      "books": []}, ensure_ascii=False).encode()
+                digest = hashlib.sha256(payload).hexdigest()
+                received = []
+                dispatch(Handoff(payload, digest), digest, DEST, received.append,
+                         full_input_byte_limit=MAX_BYTES)
+                self.assertEqual(received, [payload])
+
+    def test_frozen_ordinary_controls_preserve_masking_policy(self):
+        for case, (note, value, retained) in enumerate(ordinary_layouts()):
+            with self.subTest(case=case):
+                raw = f"Email: test@example.invalid\n{note}".encode()
+                masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                self.assertEqual(value.encode() in masked, retained)
                 self.assertEqual(restore_bytes(masked, mapping), raw)
                 payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
                                       "books": []}, ensure_ascii=False).encode()

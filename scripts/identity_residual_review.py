@@ -90,11 +90,18 @@ PAIR_LATIN_TAIL = rf'(?<![A-Za-z\d*●•_])[\d*xX●•](?:{IGNORABLE}*[\d*xX�
 PAIR_CHUNK = re.compile(rf'(?P<korean_calendar>{KOREAN_CALENDAR})|(?P<calendar>(?<!\d){LONG_FORM}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}|(?P<rear_glued>{PAIR_LATIN_TAIL})')
 LINE_BREAK = re.compile(r'\r\n|\r|\n')
 # A declared width after a label ("생년 6 990228", "생년월일(6) 990228").
-WIDTH_DIGIT = re.compile(r'(?:(?<=[^\W\d_][^\S\r\n])|(?<=[^\W\d_]\())[678](?=\)*(?:[^\S\r\n]|[:：=>\-—–])*\d{6})')
+# The width must match the digits that follow, and a digit joined straight
+# to the rest by a hyphen ("뒷부분 6-234561") is part of the value, not a width.
+_WIDTH_SEP = r'\)*(?:[^\S\r\n]|[:：=>\-—–~～])*'
+WIDTH_DIGIT = re.compile(
+    r'(?:(?<=[^\W\d_][^\S\r\n])|(?<=[^\W\d_]\())(?![678][\-—–]\d)'
+    rf'(?:6(?={_WIDTH_SEP}\d{{6}}(?!\d))|7(?={_WIDTH_SEP}\d{{7}}(?!\d))|8(?={_WIDTH_SEP}\d{{8}}(?!\d)))')
 # A properly typed amount may be ignored only as intervening evidence.
 # Never discard a potential endpoint merely because of its numeric formatting.
 GROUPED_AMOUNT = re.compile(r'\d{1,3}(?:,\d{3}){2,}')
 MONEY_AFTER = re.compile(r'[^\S\r\n]*(?:원|만[^\S\r\n]*원|천[^\S\r\n]*원|(?ai:won|krw))(?=$|[^\w])')
+MONEY_BEFORE = re.compile(r'(?:₩|￦|(?ai:krw))[^\S\r\n]*$')
+WORDISH = re.compile(r'[^\W\d_]{2,}')
 CONTINUATION = re.compile(
     rf'''[\s\[({{（【"'|｜•*+-]*(?:(?:고객{H}+)?(?:앞|뒤|뒷|끝|첫|마지막|나머지|전반|후반)|'''
     rf'(?ai:front|back|last)|\d|[공영일이삼사오육칠팔구]{{2}})')
@@ -109,7 +116,7 @@ def _joinable(gap, pair_scan=False):
     return bool(gap) and all(
         (c.isspace() and c not in '\r\n') or unicodedata.category(c) in ('Cf','Pd','Pc')
         or c in '…‥⋯' or unicodedata.normalize('NFKC',c) in ('.','·','・','−')
-        or (pair_scan and c in ',~()[]{}～')
+        or (pair_scan and c in ',~()[]{}～/')
         for c in gap)
 
 
@@ -402,10 +409,15 @@ def _shape_pairs(scan):
         a,b,number,_,owner,prefix = candidate
         if len(number) != 7 or owner[0] in ('other', 'phone'):
             return False
-        typed = TYPED.search(prefix)
-        amount = (typed is not None and typed.lastgroup == 'money'
-                  and GROUPED_AMOUNT.fullmatch(scan[a:b]) and MONEY_AFTER.match(scan, b))
-        return not amount
+        # Only an unclaimed value can be the nearer rear of this front. A value
+        # with a money unit, or a non-identity label on its own line, is
+        # claimed; it can be skipped (it is still judged on its own).
+        if MONEY_AFTER.match(scan, b) or MONEY_BEFORE.search(scan, max(0, a-3), a):
+            return False
+        label = LINE_BREAK.split(prefix)[-1]
+        if WORDISH.search(label) and not IDENTITY_HINT.search(label):
+            return False
+        return True
 
     def extended_positions(front, back, distant_scan=False):
         rear = STRONG_POSITION_END.search(back[5])
