@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 from identity_date import date_shape, LONG_FORM
+from outbound_guard import identity_shape_groups
 
 
 class UnresolvedIdentity(ValueError):
@@ -265,7 +266,7 @@ FIELD_LEAD = rf"(?<![\w])"
 FIELD_END = rf"""(?:{H}*(?:[:=|｜]|[\[({{"'「【]))*{H}*$"""
 KOREAN_FIELD = rf'[가-힣]{{1,14}}(?:{H}+[가-힣]{{1,14}})?{H}*'
 DATE_FIELD = re.compile(
-    rf'{FIELD_LEAD}(?:{KOREAN_FIELD}(?:일자|일|날짜)|일자|날짜|(?ai:[a-z]{{2,18}}{H}+date)){FIELD_END}')
+    rf'{FIELD_LEAD}(?:{KOREAN_FIELD}(?:일자|일|날짜|만기)|일자|날짜|만기|(?ai:[a-z]{{2,18}}{H}+date)){FIELD_END}')
 NUMBER_FIELD = re.compile(
     rf'{FIELD_LEAD}(?:{KOREAN_FIELD}(?:번호|식별자|코드)|계좌|사번|(?ai:(?:customer|account|ticket|document|transaction|approval){H}+(?:id|no\.?|number|code))){FIELD_END}')
 QUANTITY_FIELD = re.compile(
@@ -424,15 +425,44 @@ def identity_findings(text):
     scan = MARKDOWN_NUMBER.sub(lambda m: " " * len(m["mark"]) + m["digits"]
                                + " " * len(m["mark"]), scan)
     explicit=set(_labelled_fragments(scan))
-    shaped=set()
+    shaped_groups=[]
     optional=[]
     for spans, reviewable, explicit_pair in _shape_pairs(scan):
-        if explicit_pair:
-            explicit.update(spans)
-        elif reviewable:
+        if reviewable and not explicit_pair:
             optional.append(spans)
         else:
-            shaped.update(spans)
+            shaped_groups.append(spans)
+    shaped = {part for group in shaped_groups for part in group}
+    return IdentityFindings(frozenset(explicit), frozenset(shaped), tuple(dict.fromkeys(optional)))
+
+
+def identity_plan(text):
+    """Single policy used by copy, local review and final prompt dispatch."""
+    basic = identity_findings(text)
+    explicit, shaped, optional = basic.explicit, set(basic.shaped), list(basic.reviewable)
+    # A raw value rejected by the independent numeric lexer should also be
+    # masked in a newly created copy. A shape alone is never a reason to keep.
+    # Suppress only extra cross-line hypotheses across two already classified
+    # review records here; dispatch still checks every actual outbound pair.
+    known_parts = {part for group in optional for part in group}
+    for group in identity_shape_groups(text):
+        if group in optional:
+            continue
+        if (len(group) == 2 and all(part in known_parts for part in group)
+                and LINE_BREAK.search(text[group[0][1]:group[1][0]])):
+            continue
+        shaped.update(group)
+    # If either half overlaps stronger evidence, protect the entire pair.
+    while True:
+        kept=[]
+        for group in optional:
+            if any(a < q and p < b for a,b in group for p,q in explicit | shaped):
+                shaped.update(group)
+            else:
+                kept.append(group)
+        if len(kept) == len(optional):
+            break
+        optional=kept
     return IdentityFindings(frozenset(explicit), frozenset(shaped), tuple(optional))
 
 
@@ -444,7 +474,7 @@ def classify_candidates(text):
 
 def shape_only_masks(text, hits, cell=None):
     """Fail closed on uncovered explicit evidence; tokenize remaining weak pairs."""
-    findings = identity_findings(text)
+    findings = identity_plan(text)
     require_covered(text, hits, cell, required=findings.explicit)
     candidates = findings.shaped.union(p for group in findings.reviewable for p in group)
     return [(a,b,False) for a,b in _coalesce(candidates)]

@@ -1,7 +1,8 @@
 """Final, direction-independent numeric check on decoded workbook requests.
 
 This is additive to the existing local privacy checks and approval digest.
-It never reads the original, returns raw findings, or accepts review waivers.
+It scans actual outbound fields and never reads original documents. Only an
+exact pair attested by the prompt policy can be accepted in the prompt.
 """
 import re
 import unicodedata
@@ -75,31 +76,74 @@ def _pair(left, right):
     return len(left) in (6, 8) and len(right) == 7 and date_shape(left, right[0])
 
 
+def _shape_groups(text, *, prefix_dates=(), prefix_numbers=()):
+    window = []
+    for a, b, digits in _numeric_units(text):
+        if len(digits) == 13 and _pair(digits[:6], digits[6:]):
+            yield ((a, b),)
+        if len(digits) not in (6, 7, 8):
+            continue
+        window = [(start, end, value) for start, end, value in window if a-end <= 256]
+        for start, end, other in window:
+            if end <= a and text.count("\n", end, a) <= 3 and _pair(other, digits):
+                yield ((start, end), (a, b))
+        if any(_pair(other, digits) for other in (prefix_dates if len(digits) == 7 else prefix_numbers)):
+            yield ((a, b),)
+        window.append((a, b, digits))
+
+
 def _shape_scan(text, *, prefix_dates=(), prefix_numbers=()):
-    for section in _SECTION.split(_normalized(text).replace("\r\n", "\n").replace("\r", "\n")):
-        window = []
-        for a, b, digits in _numeric_units(section):
-            if len(digits) == 13 and _pair(digits[:6], digits[6:]):
-                return True
-            if len(digits) not in (6, 7, 8):
-                continue
-            window = [(end, value) for end, value in window if a-end <= 256]
-            if any(end <= a and section.count("\n", end, a) <= 3 and _pair(other, digits)
-                   for end, other in window):
-                return True
-            if any(_pair(other, digits) for other in (prefix_dates if len(digits) == 7 else prefix_numbers)):
-                return True
-            window.append((b, digits))
-    return False
+    return any(next(_shape_groups(section, prefix_dates=prefix_dates, prefix_numbers=prefix_numbers), None) is not None
+               for section in _SECTION.split(_normalized(text).replace("\r\n", "\n").replace("\r", "\n")))
+
+
+def _normalized_with_offsets(text):
+    parts, offsets = [], []
+    for i, char in enumerate(text):
+        for c in unicodedata.normalize("NFKC", char):
+            if unicodedata.category(c) != "Cf":
+                parts.append(str(unicodedata.decimal(c)) if c.isdecimal() else c)
+                offsets.append(i)
+    return "".join(parts), offsets
+
+
+def identity_shape_groups(text):
+    """Independent lexer candidates in original code-point coordinates."""
+    normalized, offsets = _normalized_with_offsets(text)
+    # Reproduce the independent final scan while retaining source offsets.
+    parts, mapped = [], []
+    cursor = 0
+    for match in re.finditer(rf"{_TOKEN.pattern}|\r\n|\r", normalized):
+        parts.append(normalized[cursor:match.start()])
+        mapped.extend(offsets[cursor:match.start()])
+        replacement = "\n" if match[0].startswith("\r") else " OMITTED "
+        parts.append(replacement)
+        mapped.extend([offsets[match.start()]] * len(replacement))
+        cursor = match.end()
+    parts.append(normalized[cursor:])
+    mapped.extend(offsets[cursor:])
+    scan = "".join(parts)
+    start = 0
+    for end, following in [*(m.span() for m in _SECTION.finditer(scan)), (len(scan), len(scan))]:
+        for group in _shape_groups(scan[start:end]):
+            yield tuple((mapped[start + a], mapped[start + b - 1] + 1) for a, b in group)
+        start = following
 
 
 def _field(value):
     return str(value) if type(value) in (str, int) else ""
 
 
-def require_outbound_clear(request):
+def require_outbound_clear(request, *, reviewed_prompt_groups=()):
     """Scan individual prompt, header and row fields; pair only within a row."""
-    if _shape_scan(request["prompt"]):
+    prompt = request["prompt"]
+    candidates = set(identity_shape_groups(prompt))
+    # The original normalized scan is a backstop when a candidate cannot be
+    # represented in source coordinates. Never approve a non-exact group.
+    observed = _shape_scan(prompt)
+    alignment_ok = _TOKEN.sub(" OMITTED ", _normalized_with_offsets(prompt)[0]) == _normalized(prompt)
+    if (candidates.difference(reviewed_prompt_groups)
+            or observed and (not alignment_ok or not candidates)):
         raise ValueError("unresolved identity shape in outbound prompt")
     for book in request.get("books", ()):
         if any(_shape_scan(column) for column in book["columns"]):

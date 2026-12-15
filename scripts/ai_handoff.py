@@ -20,7 +20,7 @@ from result_rehydration import (
 )
 from reversible_xlsx import _set_output
 from ko_text_review import uncertain_customer_name_spans
-from identity_residual_review import require_covered
+from identity_residual_review import identity_plan, require_covered
 from outbound_guard import require_outbound_clear
 
 
@@ -38,7 +38,7 @@ def _unique(items):
     obj = {}
     for k, v in items:
         if k in obj:
-            raise ValueError('duplicate response field')
+            raise ValueError('duplicate JSON field')
         obj[k] = v
     return obj
 
@@ -136,15 +136,32 @@ def review_customer_spans(handoff):
     return uncertain_customer_name_spans(json.loads(handoff.outbound)['prompt'])
 
 
+@dataclass(frozen=True)
+class IdentityPromptReview:
+    """Exact staged-byte binding, not consent to send or a workbook waiver."""
+    digest: str
+    groups: tuple
+
+
+def review_identity_spans(handoff):
+    """Expose coordinates only; a trusted local caller must confirm them."""
+    if type(handoff.outbound) is not bytes:
+        raise ValueError('outbound request must be immutable bytes')
+    prompt = json.loads(handoff.outbound, object_pairs_hook=_unique)['prompt']
+    return IdentityPromptReview(sha256(handoff.outbound).hexdigest(),
+                                identity_plan(prompt).reviewable)
+
+
 def dispatch(handoff, approved_digest, active_destination, send, *, full_input_byte_limit,
-             reviewed_business_spans=()):
+             reviewed_business_spans=(), reviewed_identity=None):
     """Call the configured receiver once, after exact-destination/byte review.
 
     Receiver contract: a single message path receiving these bytes; no file ID
     upload, source filesystem reference, or automatic retry. Provider limits
     must also be enforced by that adapter before it makes an external request.
     """
-    if (type(full_input_byte_limit) is not int or not 0 < full_input_byte_limit <= MAX_BYTES
+    if (type(handoff.outbound) is not bytes
+            or type(full_input_byte_limit) is not int or not 0 < full_input_byte_limit <= MAX_BYTES
             or len(handoff.outbound) > full_input_byte_limit):
         raise ValueError('AI adapter cannot accept the whole request')
     actual = sha256(handoff.outbound).hexdigest()
@@ -152,11 +169,18 @@ def dispatch(handoff, approved_digest, active_destination, send, *, full_input_b
             not compare_digest(actual, handoff.approval_digest) or
             not compare_digest(actual, approved_digest)):
         raise ValueError('outbound bytes not approved')
-    request = json.loads(handoff.outbound)
+    request = json.loads(handoff.outbound, object_pairs_hook=_unique)
     if request['destination'] != active_destination:
         raise ValueError('AI destination changed')
-    require_covered(request['prompt'])
-    require_outbound_clear(request)
+    prompt = request['prompt']
+    findings = identity_plan(prompt)
+    require_covered(prompt, required=findings.explicit | findings.shaped)
+    expected = IdentityPromptReview(actual, findings.reviewable)
+    if (findings.reviewable or reviewed_identity is not None) and (
+            type(reviewed_identity) is not IdentityPromptReview or reviewed_identity != expected):
+        require_covered(prompt, required=(span for pair in findings.reviewable for span in pair))
+        raise ValueError('identity review does not match outbound request')
+    require_outbound_clear(request, reviewed_prompt_groups=findings.reviewable)
     # Review is independent from byte approval. Derive it again from what
     # will actually be sent, never from an exit code or a stale mask receipt.
     # The trusted local reviewer can attest exact positions as business terms.

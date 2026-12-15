@@ -1,4 +1,4 @@
-"""Synthetic local review: decisions are exact, never outgoing waivers."""
+"""Synthetic local review: decisions do not by themselves approve sending."""
 import json
 import os
 import re
@@ -172,4 +172,6 @@ class IdentityPairReviewCLI(unittest.TestCase):
         self.assertFalse(plan['locations'])
         self.assertTrue(plan['cannot_keep'])
         self.cli('mask-prompt',src,'--output-dir',self.root/'out','--identity-pair-review-digest',
-                 plan['review_digest'],'--confirm-business-pair-at','1',error='E22')
+                 plan['review_digest'],'--confirm-business-pair-at','1',error='E23')
+        self.assertFalse((self.root/'out').exists() or self.maps.exists())
+        self.assert_masked_roundtrip_and_safe_receiver(text, ('251128','7340286'))

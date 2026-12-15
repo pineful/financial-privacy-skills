@@ -2,7 +2,7 @@
 from hashlib import sha256
 import json
 
-from identity_residual_review import LINE_BREAK, UnresolvedIdentity, classify_candidates, require_covered
+from identity_residual_review import LINE_BREAK, UnresolvedIdentity, identity_plan, require_covered
 
 
 class IdentityPairReview:
@@ -20,7 +20,8 @@ class IdentityPairReview:
                 self.decisions[selector] = action
 
     def apply(self, text, hits, cell=None, *, offset=0):
-        mandatory, pairs = classify_candidates(text)
+        findings = identity_plan(text)
+        mandatory, pairs = findings.explicit, findings.reviewable
         if not self.preview:
             require_covered(text, hits, cell, required=mandatory)
         else:
@@ -29,7 +30,13 @@ class IdentityPairReview:
             except UnresolvedIdentity as exc:
                 self.mandatory.append({'line':exc.line,'column':exc.column,
                                        **self._sheet(cell)})
-        additions=[]
+        additions=[(a,b,False) for a,b in findings.shaped]
+        if self.preview:
+            for a,b in sorted(findings.shaped):
+                try:
+                    require_covered(text, hits, cell, required=((a,b),))
+                except UnresolvedIdentity:
+                    self.mandatory.append(self._coordinates(text,a,b,cell))
         for spans in pairs:
             try:
                 require_covered(text, hits, cell, required=spans)
@@ -37,13 +44,11 @@ class IdentityPairReview:
                 pass
             else:
                 continue
-            # No decision may waive another candidate's mandatory protection.
-            if any(a<q and p<b for a,b in spans for p,q in mandatory):
-                if not self.preview:
-                    require_covered(text,hits,cell,required=spans)
-                else:
-                    a,b=spans[0]
-                    self.mandatory.append(self._coordinates(text,a,b,cell))
+            if any(a < q and p < b for a,b in spans for p,q,_ in hits):
+                # A strong existing mask on either half is not a keep option.
+                additions.extend((a,b,False) for a,b in spans)
+                if self.preview:
+                    self.mandatory.append(self._coordinates(text,*spans[0],cell))
                 continue
             number=len(self.positions)+1
             if number>10000:

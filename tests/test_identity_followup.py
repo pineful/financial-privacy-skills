@@ -7,7 +7,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from ai_handoff import Handoff, MAX_BYTES, dispatch
+from ai_handoff import Handoff, MAX_BYTES, dispatch, review_identity_spans
+from identity_pair_review import IdentityPairReview
 from identity_residual_review import UnresolvedIdentity
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes, restore_workbook
 from openpyxl import Workbook, load_workbook
@@ -41,6 +42,53 @@ class IdentityFollowupTest(unittest.TestCase):
                              full_input_byte_limit=MAX_BYTES)
                     self.assertEqual(received, [payload])
 
+    def test_soft_identity_context_and_guard_only_values_make_safe_copy(self):
+        for example, secrets in (
+            ("휴면계좌 해지 요청(본인 내점) 해지일 251214 해지 금액 1234567", ("251214", "1234567")),
+            ("상품코드 PRD-2026-0115-3120459", ("2026-0115", "3120459")),
+            ("문서번호: 123-4567-890123", ("890123",)),
+            ("상품 코드 PRD-２０２６-０１１５-３１２０４５９", ("２０２６-０１１５", "３１２０４５９")),
+        ):
+            with self.subTest(example=example):
+                data = ("\ufeff"+example+"\r\n").encode()
+                masked, mapping = make_mask(data, ".txt", None, prompt=True)
+                for secret in secrets:
+                    self.assertNotIn(secret.encode(), masked)
+                self.assertEqual(restore_bytes(masked,mapping),data)
+                payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                                      "books": []},ensure_ascii=False).encode()
+                digest = hashlib.sha256(payload).hexdigest()
+                received = []
+                dispatch(Handoff(payload, digest),digest,DEST,received.append,
+                         full_input_byte_limit=MAX_BYTES)
+                self.assertEqual(received,[payload])
+
+    def test_local_business_keep_and_distinct_final_review(self):
+        note = "대출 실행일 2026-02-02, 여신번호 7023948"
+        raw = ("연락처: 010-3333-4444\n" + note).encode()
+        preview = IdentityPairReview(raw, {}, None, None, preview=True)
+        plan = make_mask(raw, ".txt", None, prompt=True, identity_review=preview)
+        self.assertEqual([p["number"] for p in plan["locations"]], [1])
+        confirmed = IdentityPairReview(raw, {}, None, None, approval=plan["review_digest"],
+                                       business=("1",))
+        masked, mapping = make_mask(raw, ".txt", None, prompt=True, identity_review=confirmed)
+        self.assertIn(note.encode(), masked)
+        self.assertNotIn(b"010-3333-4444", masked)
+        self.assertEqual(restore_bytes(masked, mapping), raw)
+        payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                              "books": []}, ensure_ascii=False).encode()
+        digest = hashlib.sha256(payload).hexdigest()
+        staged = Handoff(payload, digest)
+        received = []
+        with self.assertRaises(ValueError):
+            dispatch(staged, digest, DEST, received.append, full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(received, [])
+        review = review_identity_spans(staged)
+        self.assertEqual(len(review.groups), 1)
+        dispatch(staged, digest, DEST, received.append, full_input_byte_limit=MAX_BYTES,
+                 reviewed_identity=review)
+        self.assertEqual(received, [payload])
+
     def test_workbook_masking_and_exact_restore(self):
         note = "확인 2235209 / 87년12월24일"
         wb = Workbook()
@@ -61,6 +109,27 @@ class IdentityFollowupTest(unittest.TestCase):
             self.assertNotIn("2235209", projected)
             self.assertNotIn("87년12월24일", projected)
             self.assertEqual(copy.active.cell(2, 2).value, "정상")
+        finally:
+            copy.close()
+        self.assertEqual(restore_workbook(masked, mapping), raw)
+
+    def test_independent_shape_policy_in_workbook_note_cell(self):
+        wb = Workbook()
+        wb.active.append(["상담메모", "업무구분"])
+        wb.active.append(["상품코드 PRD-2026-0115-3120459", "처리 완료"])
+        wb.active.append(["별도 행", "모의 기록"])
+        stream = BytesIO()
+        try:
+            wb.save(stream)
+        finally:
+            wb.close()
+        raw = stream.getvalue()
+        masked, mapping = make_xlsx_mask(raw, "columns", review_note_spans=True)
+        copy = load_workbook(BytesIO(masked), data_only=True)
+        try:
+            self.assertIn("ZPRIV2_", copy.active["A2"].value)
+            self.assertNotIn("3120459", copy.active["A2"].value)
+            self.assertEqual(copy.active["B2"].value, "처리 완료")
         finally:
             copy.close()
         self.assertEqual(restore_workbook(masked, mapping), raw)
