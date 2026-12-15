@@ -85,6 +85,12 @@ KOREAN_CALENDAR = (
 )
 CHUNK = re.compile(rf'(?P<korean_calendar>{KOREAN_CALENDAR})|(?P<calendar>(?<!\d){LONG_FORM}(?!\d))|{MIXED_CHUNK}|{ASCII_CHUNK}')
 LINE_BREAK = re.compile(r'\r\n|\r|\n')
+# A declared width after a label ("생년 6 990228", "생년월일(6) 990228").
+WIDTH_DIGIT = re.compile(r'(?:(?<=[^\W\d_][^\S\r\n])|(?<=[^\W\d_]\())[678](?=\)*(?:[^\S\r\n]|[:：=>\-—–])*\d{6})')
+# A properly typed amount may be ignored only as intervening evidence.
+# Never discard a potential endpoint merely because of its numeric formatting.
+GROUPED_AMOUNT = re.compile(r'\d{1,3}(?:,\d{3}){2,}')
+MONEY_AFTER = re.compile(r'[^\S\r\n]*(?:원|만[^\S\r\n]*원|천[^\S\r\n]*원|(?ai:won|krw))(?=$|[^\w])')
 CONTINUATION = re.compile(
     rf'''[\s\[({{（【"'|｜•*+-]*(?:(?:고객{H}+)?(?:앞|뒤|뒷|끝|첫|마지막|나머지|전반|후반)|'''
     rf'(?ai:front|back|last)|\d|[공영일이삼사오육칠팔구]{{2}})')
@@ -127,9 +133,12 @@ def _number_groups(text, start, end, *, pair_scan=False):
             continue
         if (pair_scan and m.lastgroup not in ('calendar', 'korean_calendar')
                 and len(number) <= 2 and m.start() > start
-                and text[m.start()-1].isalpha()):
-            # A digit glued to a word ("앞6", "끝7") is part of the label,
-            # not the first digits of the value that follows it.
+                and (text[m.start()-1].isalpha()
+                     or (WIDTH_DIGIT.match(text, m.start())
+                         and IDENTITY_HINT.search(LINE_BREAK.split(
+                             text[max(start,m.start()-40):m.start()])[-1])))):
+            # Attached widths and nearby birth/identity labels are not part
+            # of the value. Preserve all original offsets.
             if group:
                 yield group
                 group = []
@@ -366,7 +375,16 @@ def _shape_pairs(scan):
         return (STRONG_POSITION_START.search(front[5])
                 and STRONG_POSITION_END.search(back[5]))
 
-    def extended_positions(front, back):
+    def intervening_seven_digit(candidate):
+        a,b,number,_,owner,prefix = candidate
+        if len(number) != 7 or owner[0] in ('other', 'phone'):
+            return False
+        typed = TYPED.search(prefix)
+        amount = (typed is not None and typed.lastgroup == 'money'
+                  and GROUPED_AMOUNT.fullmatch(scan[a:b]) and MONEY_AFTER.match(scan, b))
+        return not amount
+
+    def extended_positions(front, back, distant_scan=False):
         rear = STRONG_POSITION_END.search(back[5])
         labelled = rear is not None and bool(
             STRONG_POSITION_START.search(front[5]) or BIRTH_FIELD.search(front[5]))
@@ -385,8 +403,9 @@ def _shape_pairs(scan):
             # the pair is masked without granting a new raw-send exception.
             if not (words and LOOSE_FRONT.search(front[5])):
                 left, right = sorted((front, back), key=lambda c: c[0])
-                if len(LINE_BREAK.findall(scan[left[1]:right[0]])) <= PAIR_LINES:
-                    return False  # near pairs keep their existing rules
+                if (len(LINE_BREAK.findall(scan[left[1]:right[0]])) <= PAIR_LINES
+                        and not distant_scan):
+                    return False  # near neighbours keep their existing rules
                 force_mask.add((front[:2], back[:2]))
             rear = words[-1] if words else None
         # The suffix must belong to this ID, not a named business field.
@@ -416,10 +435,12 @@ def _shape_pairs(scan):
         limit = POSITION_PAIR_LINES if extended else PAIR_LINES
         if len(LINE_BREAK.findall(gap)) > limit:
             return False
-        if PAIR_SECTIONS.search('\n'+gap):
+        first_break = LINE_BREAK.search(gap)
+        complete_lines = LINE_BREAK.sub('\n', gap[first_break.start():]) if first_break else ''
+        if PAIR_SECTIONS.search(complete_lines):
             # A heading separates records; a bare rule ("---") inside one
             # memo may not. Mask that case without granting a raw-send exception.
-            if PAIR_HEADINGS.search('\n'+gap):
+            if PAIR_HEADINGS.search(complete_lines):
                 return False
             if not extended and not (
                     len(front[2]) in (6, 8) and len(back[2]) == 7
@@ -492,11 +513,11 @@ def _shape_pairs(scan):
                         key=lambda j: abs(j-i)):
             front = candidates[j]
             lo,hi = sorted((i,j))
-            if any(len(c[2]) == 7 for c in candidates[lo+1:hi]):
+            if any(intervening_seven_digit(c) for c in candidates[lo+1:hi]):
                 break  # another 7-digit value is closer; don't skip over it
             if not LINE_BREAK.search(scan[min(front[1],back[1]):max(front[0],back[0])]):
                 continue
-            if (len(front[2]) in (6,8) and extended_positions(front,back)
+            if (len(front[2]) in (6,8) and extended_positions(front,back,True)
                     and eligible(front,back)):
                 left,right = sorted((front,back),key=lambda c:c[0])
                 force_mask.add((front[:2], back[:2]))

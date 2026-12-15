@@ -42,6 +42,34 @@ class IdentityFollowupTest(unittest.TestCase):
                              full_input_byte_limit=MAX_BYTES)
                     self.assertEqual(received, [payload])
 
+    def test_memo_layout_does_not_release_unreviewable_identity_spans(self):
+        # Synthetic inputs. The supplied hidden corpora remain independent.
+        front, rear = "870925", "2320008"
+        rows = (
+            ("생년월일 {front}", "상담 정리", "금액 1,200,000원", "서류 확인", "회신 준비", "뒷부분 {rear}"),
+            ("생년월일 {front}", "상담 정리", "고객번호 7012345", "서류 확인", "회신 준비", "뒷부분 {rear}"),
+            ("생년 6 {front}", "서류 확인", "뒷부분 {rear}"),
+            ("생년월일(6) {front}", "서류 확인", "뒷부분 {rear}"),
+            ("생년월일 {front}  # 비고", "상담 정리", "뒷부분 {rear}"),
+            ("검토 {front}", "접수일 2025-12-01", "메모 {rear}"),
+        )
+        for case, fragments in enumerate(rows):
+            for separator in ("\n", "\r\n", "\r"):
+                with self.subTest(case=case, separator=repr(separator)):
+                    note = separator.join(fragments).format(front=front, rear=rear)
+                    raw = note.encode()
+                    masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                    self.assertNotIn(front.encode(), masked)
+                    self.assertNotIn(rear.encode(), masked)
+                    self.assertEqual(restore_bytes(masked, mapping), raw)
+                    payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                                          "books": []}, ensure_ascii=False).encode()
+                    digest = hashlib.sha256(payload).hexdigest()
+                    received = []
+                    dispatch(Handoff(payload, digest), digest, DEST, received.append,
+                             full_input_byte_limit=MAX_BYTES)
+                    self.assertEqual(received, [payload])
+
     def test_soft_identity_context_and_guard_only_values_make_safe_copy(self):
         for example, secrets in (
             ("휴면계좌 해지 요청(본인 내점) 해지일 251214 해지 금액 1234567", ("251214", "1234567")),
