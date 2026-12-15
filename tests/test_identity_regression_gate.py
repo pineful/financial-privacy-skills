@@ -12,7 +12,7 @@ from identity_date import date_shape
 class GateInvariant(unittest.TestCase):
     def test_separated_identity_fields_and_business_controls(self):
         totals, errors = separated_gate()
-        self.assertEqual(totals, {'identity': 133, 'business': 9})
+        self.assertEqual(totals, {'identity': 225, 'business': 17})
         self.assertEqual(errors, [])
 
     def test_shared_calendar_evidence_never_depends_on_age_or_checksum(self):

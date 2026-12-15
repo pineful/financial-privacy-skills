@@ -84,6 +84,40 @@ def separated_records():
         lines = [head,pair[0],*(f'상담 메모 {n+1}' for n in range(gap)),pair[1]]
         newline = ('\n','\r\n','\r')[i%3]
         yield f'far/{i:03}', newline.join(lines), (front,rear), ()
+    # Inflection and compound labels are independent grammar axes, not
+    # aliases tied to the initial 13 spellings. Also cover equivalent
+    # widths and separators, and diverse word-order / newline boundaries.
+    front_forms = (
+        ('생년월일은','820707'), ('앞자리는','820707'), ('앞6자리','820707'),
+        ('생년월일','８２０７０７'), ('생년월일','82-07-07'),
+        ('앞부분','820707'), ('front 6 digits','820707'),
+    )
+    rear_forms = (
+        '뒷자리는', '뒤 7자리는', '뒤7자리', '뒷번호', '끝자리', '마지막 7자리',
+        '뒤쪽 번호', '나머지 번호가', '뒷 일곱자리', 'back 7 digits', '뒷자리', '(뒷자리)',
+    )
+    for i,((label,front),(j,rear_label)) in enumerate(product(front_forms,enumerate(rear_forms))):
+        rear = f'1456{i:03d}'
+        if j==10:
+            rear = rear[0]+'-'+rear[1:]
+        pair = [f'{label} {front}',f'{rear_label} {rear}']
+        notes = [f'업무 메모 {n+1}' for n in range(4)]
+        yield f'far/grammar/{i:02}', '\n'.join([head,pair[0],*notes,pair[1]]), (front,rear), ()
+    for i,(front_label,rear_label) in enumerate((
+            ('front six numbers','back seven digits'),
+            ('앞쪽 번호가','뒤쪽 번호를'),
+            ('앞 여섯 자리의','마지막7번호가'),
+            ('앞 부분 번호는','나머지 번호를'),
+            ('FRONT SIX DIGITS','LAST SEVEN NUMBERS'),
+            ('앞6자리에서','뒷쪽 번호로'),
+            ('앞자리가','뒤 ７자리에서'),
+            ('앞자리를','후반 부분 번호가'),
+    )):
+        front,rear = '760229',f'1471{i:03d}'
+        newline = ('\n','\r\n','\r')[i%3]
+        memo = newline.join([head,f'{rear_label} {rear}',
+                            *('합성 메모' for _ in range(8)),f'{front_label} {front}'])
+        yield f'far/grammar-reverse/{i:02}', memo, (front,rear), ()
     notes = ''.join(f'상담 메모 {i}\n' for i in range(1,5))
     for i,(line,value) in enumerate((
             ('나머지 1500000원','1500000'), ('계약번호 끝 7자리 7340286','7340286'),
@@ -92,6 +126,14 @@ def separated_records():
             ('일련 번호 뒤 7자리 7340286','7340286'),
             ('# 새 기록\n뒷자리 7340286','7340286'),
             ('별도 메모\n'*9+'뒷자리 7340286','7340286'),
+            ('계약번호의 끝 7자리 7340286','7340286'),
+            ('계약번호는 끝 7자리 7340286','7340286'),
+            ('나머지 번호가 7340286인 쿠폰','7340286'),
+            ('뒤쪽 번호가 7340286인 번호표','7340286'),
+            ('주문 번호의 뒷자리는 7340286','7340286'),
+            ('쿠폰 번호는 뒤 7자리가 7340286','7340286'),
+            ('뒤 8자리는 7340286','7340286'),
+            ('끝자리는 나중에 확인 / 집계 1234567건','1234567'),
     )):
         yield f'far/business/{i:02}', head+'\n생년월일 760229\n'+notes+line, (), (value,)
 

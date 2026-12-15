@@ -30,17 +30,22 @@ ID_HEAD = rf'{ID_ROOT}{H}*(?:번{H}*호|[#＃]|(?ai:id|no\.?|number))'
 # A numeral is a width only for the correct side and before a field noun.
 FRONT_WORD = r'(?:앞|첫|전반|(?ai:front)\b)'
 BACK_WORD = r'(?:뒤|뒷|끝|마지막|나머지|후반|(?ai:back|last)\b)'
-POSITION_NOUN = r'(?:자리|번호|부분|단|쪽)'
 POSITION_FIELD = r'(?:자리|번호|부분)'
+POSITION_NOUN = rf'(?:{POSITION_FIELD}|단|쪽)'
+POSITION_COUNT_FIELD = rf'(?:{POSITION_FIELD}|(?ai:digits?|numbers?))'
+FIELD_PARTICLE = r'(?:에서|으로|은|는|이|가|을|를|의|로)'
 
 
 def _position(word, width):
-    counted = rf'{H}*(?:{width}){H}*{POSITION_FIELD}'
-    return rf'(?<!\w){word}(?:{counted}|{H}*{POSITION_NOUN})?(?=\W|$)'
+    counted = rf'{H}*(?:{width}){H}*{POSITION_COUNT_FIELD}'
+    # "뒤쪽 번호" is a position plus a field, not an arbitrary suffix;
+    # only one grammatical particle can follow the complete position.
+    uncounted = rf'{H}*{POSITION_NOUN}(?:{H}*{POSITION_FIELD})?'
+    return rf'(?<!\w){word}(?:(?:{counted}|{uncounted}){FIELD_PARTICLE}?)?(?=\W|$)'
 
 
-FRONT_POSITION = _position(FRONT_WORD, '6|여섯')
-BACK_POSITION = _position(BACK_WORD, '7|일곱')
+FRONT_POSITION = _position(FRONT_WORD, '6|여섯|(?ai:six)')
+BACK_POSITION = _position(BACK_WORD, '7|일곱|(?ai:seven)')
 POSITION_DECORATION = rf'''(?:{H}|[\[\]{{}}()“”"'「」【】:：=|｜*_,.;-])*'''
 STRONG_PAIR = rf'(?:생년(?:월일)?|생일)(?=[^\r\n]{{0,128}}(?:성별{H}*코드|(?=뒷){BACK_WORD}{H}*(?:번호|자리)))'
 RECORD = re.compile(
@@ -289,8 +294,13 @@ FIELD_END = rf"""(?:{H}*(?:[:=|｜]|[\[({{"'「【]))*{H}*$"""
 KOREAN_FIELD = rf'[가-힣]{{1,14}}(?:{H}+[가-힣]{{1,14}})?{H}*'
 DATE_FIELD = re.compile(
     rf'{FIELD_LEAD}(?:{KOREAN_FIELD}(?:일자|일|날짜|만기)|일자|날짜|만기|(?ai:[a-z]{{2,18}}{H}+date)){FIELD_END}')
-NUMBER_FIELD = re.compile(
-    rf'{FIELD_LEAD}(?:{KOREAN_FIELD}(?:번호|식별자|코드)|계좌|사번|(?ai:(?:customer|account|ticket|document|transaction|approval){H}+(?:id|no\.?|number|code))){FIELD_END}')
+NAMED_NUMBER = rf'(?:{KOREAN_FIELD}(?:번호|식별자|코드)|계좌|사번|(?ai:(?:customer|account|ticket|document|transaction|approval){H}+(?:id|no\.?|number|code)))'
+NUMBER_FIELD = re.compile(rf'{FIELD_LEAD}{NAMED_NUMBER}{FIELD_END}')
+REAR_NAMED_FIELD = re.compile(rf'{FIELD_LEAD}{NAMED_NUMBER}{FIELD_PARTICLE}?{FIELD_END}')
+# A relative clause can name the business item after its number, e.g.
+# "나머지 번호가 ...인 쿠폰". Require a concrete, immediately qualified owner.
+REAR_BUSINESS_QUALIFIER = re.compile(
+    rf'{H}*인{H}+(?:쿠폰|번호표|주문|송장|영수증)(?:{H}*번호)?{FIELD_PARTICLE}?(?=\W|$)')
 QUANTITY_FIELD = re.compile(
     rf'{FIELD_LEAD}(?:{KOREAN_FIELD})?(?:금액|건수|한도|잔액|수수료){FIELD_END}')
 # Absence is not a proof of safety; it is only a prerequisite to use the
@@ -346,7 +356,8 @@ def _shape_pairs(scan):
         # The suffix must belong to this ID, not a named business field.
         lead = back[5][:rear.start()]
         if (front[4][0] in ('other', 'phone') or back[4][0] in ('other', 'phone')
-                or NUMBER_FIELD.search(lead) or QUANTITY_FIELD.search(lead)
+                or REAR_NAMED_FIELD.search(lead) or QUANTITY_FIELD.search(lead)
+                or REAR_BUSINESS_QUALIFIER.match(scan,back[1])
                 or any(PAIR_UNIT.match(scan, item[1]) for item in (front, back))):
             return False
         return True
