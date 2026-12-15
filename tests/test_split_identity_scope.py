@@ -10,7 +10,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from ko_text_review import local_candidates
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes
-from identity_residual_review import UnresolvedIdentity, candidate_fragments, require_covered
+from identity_residual_review import (UnresolvedIdentity, candidate_fragments,
+                                      identity_findings, require_covered)
 
 
 class SplitIdentityScope(unittest.TestCase):
@@ -38,10 +39,18 @@ class SplitIdentityScope(unittest.TestCase):
             '대조 일정 020228\n## 독립 거래\n자료 8391457',
             '거래량 020228건\n청구액 8391457원',
             '가맹점번호 앞부분 020228 뒷부분 8391457',
-            '정해진 값 020228\n' + '\n'*4 + '새 구역 8391457',
         ):
             with self.subTest(record=record):
                 require_covered(record)
+
+    def test_distant_unlabelled_shape_is_not_eligible_for_raw_send(self):
+        # Without labels a distant date and 7-digit value may still be one
+        # ID. Protect it without treating uncertainty as send permission.
+        record = '정해진 값 020228\n' + '\n'*4 + '새 구역 8391457'
+        with self.assertRaises(UnresolvedIdentity):
+            require_covered(record)
+        self.assertTrue(identity_findings(record).shaped)
+        self.assertFalse(identity_findings(record).reviewable)
 
     def test_unfamiliar_phrasing_is_safe_or_held_never_a_partial_copy(self):
         # Unfamiliar pseudo-field titles are deliberately unrelated to

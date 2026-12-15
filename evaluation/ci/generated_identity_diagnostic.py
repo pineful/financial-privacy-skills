@@ -1,7 +1,7 @@
 """Offline synthetic diagnostic and optional fixed-cohort regression check.
 
-The fixed cohort measures existing residuals, not release readiness. The
-rolling sample is diagnostic; its exact replay seed is written to the report.
+Both fixed and rolling cohorts can gate regressions, not certify release readiness.
+The rolling sample records its exact replay seed.
 Reports contain seed, aggregate counts, and generated case IDs only.
 """
 import argparse
@@ -21,15 +21,10 @@ from reversible_file import make_mask, restore_bytes
 
 VERSION = 1
 FIXED_COUNT = 400
-# Version 1 cohorts, measured against 27bc221. Lower after verified
-# improvements; an existing positive ceiling is not a release exemption.
-FIXED_CEILINGS = {
-    1: {'sink_front': 71, 'sink_rear': 133, 'sink_any': 149},
-    2: {'sink_front': 75, 'sink_rear': 127, 'sink_any': 144},
-    3: {'sink_front': 81, 'sink_rear': 144, 'sink_any': 165},
-}
+# Zero for every receiver measure on the certified generated profile.
+RECEIVER_CEILINGS = dict.fromkeys(('sink_front', 'sink_rear', 'sink_any'), 0)
 MAX_BUSINESS_HIDDEN = 110
-DEFAULT_SEEDS = tuple(FIXED_CEILINGS)
+DEFAULT_SEEDS = (1, 2, 3)
 DEST = 'evaluation/offline-generated'
 FRONTS = ('생년월일', '생일', '출생일', '주민번호 앞자리', '앞 6자리', '앞자리',
           '첫 6자리', '앞쪽 번호', '앞 번호', 'DOB', 'Birth date', 'birthday',
@@ -165,8 +160,8 @@ def run(seed, count):
                 counts={k: dict(v) for k, v in counts.items()}, findings=findings)
 
 
-def check_fixed_cohort(result):
-    """Fail closed on missing observations or regression in the frozen cohort."""
+def check_cohort(result):
+    """Fail closed on missing observations or regression on the CI profile."""
     seed = result['seed']
     identity = result['counts']['identity']
     business = result['counts']['business']
@@ -180,7 +175,7 @@ def check_fixed_cohort(result):
         issues.append('incomplete business observations')
     if business.get('value_hidden', 0) > MAX_BUSINESS_HIDDEN:
         issues.append(f"business value_hidden={business['value_hidden']} > {MAX_BUSINESS_HIDDEN}")
-    for metric, maximum in FIXED_CEILINGS[seed].items():
+    for metric, maximum in RECEIVER_CEILINGS.items():
         value = identity.get(metric)
         if value is None or not 0 <= value <= maximum:
             issues.append(f'{metric}={value} outside 0..{maximum}')
@@ -192,7 +187,7 @@ def main():
     ap.add_argument('--seeds', nargs='+', type=int, default=DEFAULT_SEEDS)
     ap.add_argument('--count', type=int, default=FIXED_COUNT)
     ap.add_argument('--enforce-fixed-baseline', action='store_true')
-    ap.add_argument('--extra-seed', type=int, help='diagnostic-only replay seed')
+    ap.add_argument('--extra-seed', type=int, help='additional replay seed; also gated in CI')
     args = ap.parse_args()
     if not 2 <= args.count <= 2000 or not 1 <= len(args.seeds) <= 10:
         ap.error('choose 2–2000 cases per seed and 1–10 seeds')
@@ -206,9 +201,12 @@ def main():
         result = run(seed, args.count)
         print(json.dumps(result, sort_keys=True))
         if args.enforce_fixed_baseline:
-            failures.extend(check_fixed_cohort(result))
+            failures.extend(check_cohort(result))
     if args.extra_seed is not None:
-        print(json.dumps(run(args.extra_seed, args.count), sort_keys=True))
+        result = run(args.extra_seed, args.count)
+        print(json.dumps(result, sort_keys=True))
+        if args.enforce_fixed_baseline:
+            failures.extend(check_cohort(result))
     if failures:
         sys.exit('generated masking regression: ' + '; '.join(failures))
 

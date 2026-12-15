@@ -68,7 +68,7 @@ jobs:
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_local_job_broker.py -v
       - name: Compare identity disclosure and work stoppage against frozen cases
         run: python evaluation/ci/fail_on_network.py python evaluation/ci/identity_regressions.py
-      - name: Check fixed generated cohorts and measure a replayable rolling cohort
+      - name: Gate fixed and replayable rolling generated cohorts
         env:
           DIAGNOSTIC_RUN_NUMBER: ${{ github.run_number }}
         run: |

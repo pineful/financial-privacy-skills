@@ -36,3 +36,13 @@ def date_shape(digits, code=None):
         return (code not in _CENTURIES or year // 100 * 100 == _CENTURIES[code]) and valid_date(
             year, digits[-4:-2], digits[-2:])
     return any(valid_date(base + year, digits[-4:-2], digits[-2:]) for base in centuries)
+
+def birth_shape_for_new_inference(digits, code):
+    """Reject future dates only for new, weak inference; preserve established checks."""
+    if not date_shape(digits, code):
+        return False
+    if code not in _CENTURIES:
+        return True
+    year = (int(digits[:4]) if len(digits) == 8
+            else _CENTURIES[code] + int(digits[:2]))
+    return date(year, int(digits[-4:-2]), int(digits[-2:])) <= date.today()

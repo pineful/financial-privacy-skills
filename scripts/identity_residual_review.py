@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
-from identity_date import date_shape, LONG_FORM
+from identity_date import birth_shape_for_new_inference, date_shape, LONG_FORM
 from outbound_guard import identity_shape_groups
 
 
@@ -124,6 +124,15 @@ def _number_groups(text, start, end, *, pair_scan=False):
                 group = []
             if pair_scan or m.lastgroup == 'korean_calendar':
                 yield [(m.start(),m.end(),number)]
+            continue
+        if (pair_scan and m.lastgroup not in ('calendar', 'korean_calendar')
+                and len(number) <= 2 and m.start() > start
+                and text[m.start()-1].isalpha()):
+            # A digit glued to a word ("앞6", "끝7") is part of the label,
+            # not the first digits of the value that follows it.
+            if group:
+                yield group
+                group = []
             continue
         if group and not _joinable(text[group[-1][1]:m.start()],pair_scan):
             yield group
@@ -275,6 +284,7 @@ PAIR_CHARS = 256
 PAIR_LINES = 3
 POSITION_PAIR_LINES = 12
 PAIR_SECTIONS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s|---+\s)')
+PAIR_HEADINGS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s)')
 STRONG_POSITION_START = re.compile(rf'{FRONT_POSITION}{POSITION_DECORATION}$')
 STRONG_POSITION_END = re.compile(rf'{BACK_POSITION}{POSITION_DECORATION}$')
 # A complete formatted domestic telephone number is a separate unit, not a
@@ -314,6 +324,12 @@ BIRTH_FIELD = re.compile(rf'{FIELD_LEAD}(?:생년(?:{H}*월일)?|생일|출생{H
                          rf'(?:[은는이가])?{FIELD_END}')
 
 
+LOOSE_FRONT = re.compile(rf'생년|생일|출생|(?ai:\b(?:dob|birth(?:day|date)?)\b)|(?<![가-힣])(?:앞|첫|전반)|(?ai:\bfront\b)')
+LOOSE_BACK = re.compile(rf'(?<![가-힣A-Za-z]){BACK_WORD}')
+# An explicit width other than seven names a different value ("뒤 3자리", "뒤 8자리").
+OTHER_WIDTH = re.compile(rf'{BACK_WORD}{H}*(?![7７])[0-9０-９]+{H}*(?:자리|번호|(?ai:digits?))')
+
+
 def _shape_pairs(scan):
     def context(left,right):
         start=max(0,left[0]-PAIR_CHARS)
@@ -322,6 +338,7 @@ def _shape_pairs(scan):
         return PAIR_SECTIONS.split(scan[start:right[1]]+tail)[-1]
 
     candidates = []
+    force_mask = set()
     cursor = 0
     # Scan each region separately so no synthetic candidate can straddle a phone.
     phones = tuple(PAIR_PHONE.finditer(scan))
@@ -351,10 +368,29 @@ def _shape_pairs(scan):
 
     def extended_positions(front, back):
         rear = STRONG_POSITION_END.search(back[5])
-        if rear is None or not (STRONG_POSITION_START.search(front[5]) or BIRTH_FIELD.search(front[5])):
-            return False
+        labelled = rear is not None and bool(
+            STRONG_POSITION_START.search(front[5]) or BIRTH_FIELD.search(front[5]))
+        if not labelled:
+            # Structure, not spelling: a birth-like front and a 7-digit back
+            # whose first digit matches that birth century form one record
+            # unless an owner, unit or named field claims the back value.
+            if not (len(front[2]) in (6, 8)
+                    and len(back[2]) == 7
+                    and birth_shape_for_new_inference(front[2], back[2][0])):
+                return False
+            words = list(LOOSE_BACK.finditer(back[5]))
+            if OTHER_WIDTH.search(back[5]):
+                return False
+            # Words are evidence, not a gate: without a front and back word
+            # the pair is masked without granting a new raw-send exception.
+            if not (words and LOOSE_FRONT.search(front[5])):
+                left, right = sorted((front, back), key=lambda c: c[0])
+                if len(LINE_BREAK.findall(scan[left[1]:right[0]])) <= PAIR_LINES:
+                    return False  # near pairs keep their existing rules
+                force_mask.add((front[:2], back[:2]))
+            rear = words[-1] if words else None
         # The suffix must belong to this ID, not a named business field.
-        lead = back[5][:rear.start()]
+        lead = back[5][:rear.start()] if rear is not None else back[5]
         if (front[4][0] in ('other', 'phone') or back[4][0] in ('other', 'phone')
                 or REAR_NAMED_FIELD.search(lead) or QUANTITY_FIELD.search(lead)
                 or REAR_BUSINESS_QUALIFIER.match(scan,back[1])
@@ -376,9 +412,21 @@ def _shape_pairs(scan):
         if right[0]-left[1] > PAIR_CHARS:
             return False
         gap=scan[left[1]:right[0]]
-        limit = POSITION_PAIR_LINES if extended_positions(front,back) else PAIR_LINES
-        if len(LINE_BREAK.findall(gap)) > limit or PAIR_SECTIONS.search('\n'+gap):
+        extended = extended_positions(front,back)
+        limit = POSITION_PAIR_LINES if extended else PAIR_LINES
+        if len(LINE_BREAK.findall(gap)) > limit:
             return False
+        if PAIR_SECTIONS.search('\n'+gap):
+            # A heading separates records; a bare rule ("---") inside one
+            # memo may not. Mask that case without granting a raw-send exception.
+            if PAIR_HEADINGS.search('\n'+gap):
+                return False
+            if not extended and not (
+                    len(front[2]) in (6, 8) and len(back[2]) == 7
+                    and birth_shape_for_new_inference(front[2], back[2][0])
+                    and not OTHER_WIDTH.search(back[5])):
+                return False
+            force_mask.add((front[:2], back[:2]))
         front_owner,back_owner=front[4][1],back[4][1]
         if front_owner and back_owner and front[4][0]=='other' and back[4][0]=='other':
             return False
@@ -434,6 +482,26 @@ def _shape_pairs(scan):
         front,back=(left,right) if len(left[2]) in (6,8) else (right,left)
         if len(front[2]) in (6,8) and len(back[2])==7 and eligible(front,back):
             adjacent.append((left,right,front,back))
+    # A date or other number between the halves must not hide a distant
+    # pair: pair a lone 7-digit back with the nearest eligible front.
+    paired = {c[:2] for left,right,front,back in adjacent for c in (front,back)}
+    for i,back in enumerate(candidates):
+        if len(back[2]) != 7 or back[:2] in paired:
+            continue
+        for j in sorted((j for j in range(len(candidates)) if abs(j-i) > 1),
+                        key=lambda j: abs(j-i)):
+            front = candidates[j]
+            lo,hi = sorted((i,j))
+            if any(len(c[2]) == 7 for c in candidates[lo+1:hi]):
+                break  # another 7-digit value is closer; don't skip over it
+            if not LINE_BREAK.search(scan[min(front[1],back[1]):max(front[0],back[0])]):
+                continue
+            if (len(front[2]) in (6,8) and extended_positions(front,back)
+                    and eligible(front,back)):
+                left,right = sorted((front,back),key=lambda c:c[0])
+                force_mask.add((front[:2], back[:2]))
+                adjacent.append((left,right,front,back))
+                break
     forward_members = {c[:2] for left,right,front,_ in adjacent if front is left
                        and (not LINE_BREAK.search(scan[left[1]:right[0]])
                             or reviewable(left,right))
@@ -447,7 +515,7 @@ def _shape_pairs(scan):
                 and LINE_BREAK.search(scan[left[1]:right[0]])):
             continue
         yield (tuple((a,b) for group in (left[3],right[3]) for a,b,_ in group),
-               bool(reviewable(front,back)), explicit)
+               bool((front[:2], back[:2]) not in force_mask and reviewable(front,back)), explicit)
 
 
 
