@@ -26,7 +26,23 @@ H = r'[^\S\r\n]'
 # do not by themselves establish a numeric identifier record.
 ID_ROOT = rf'(?:주민(?:{H}*등록(?:{H}*상)?|{H}*증)?|외국인(?:{H}*등록)?|신분(?:{H}*증)?|(?:실명|신원)(?:{H}*확인)?|개인{H}*식별)'
 ID_HEAD = rf'{ID_ROOT}{H}*(?:번{H}*호|[#＃]|(?ai:id|no\.?|number))'
-STRONG_PAIR = rf'(?:생년(?:월일)?|생일)(?=[^\r\n]{{0,128}}(?:성별{H}*코드|뒷{H}*(?:번호|자리)))'
+# All consumers derive positional vocabulary from these two families.
+# A numeral is a width only for the correct side and before a field noun.
+FRONT_WORD = r'(?:앞|첫|전반|(?ai:front)\b)'
+BACK_WORD = r'(?:뒤|뒷|끝|마지막|나머지|후반|(?ai:back|last)\b)'
+POSITION_NOUN = r'(?:자리|번호|부분|단|쪽)'
+POSITION_FIELD = r'(?:자리|번호|부분)'
+
+
+def _position(word, width):
+    counted = rf'{H}*(?:{width}){H}*{POSITION_FIELD}'
+    return rf'(?<!\w){word}(?:{counted}|{H}*{POSITION_NOUN})?(?=\W|$)'
+
+
+FRONT_POSITION = _position(FRONT_WORD, '6|여섯')
+BACK_POSITION = _position(BACK_WORD, '7|일곱')
+POSITION_DECORATION = rf'''(?:{H}|[\[\]{{}}()“”"'「」【】:：=|｜*_,.;-])*'''
+STRONG_PAIR = rf'(?:생년(?:월일)?|생일)(?=[^\r\n]{{0,128}}(?:성별{H}*코드|(?=뒷){BACK_WORD}{H}*(?:번호|자리)))'
 RECORD = re.compile(
     rf'(?<!\w)(?:{ID_HEAD}|주민{H}*등록|주번|(?ai:RRN|SSN|resident{H}+(?:id|no\.?|number)|social{H}+security(?:{H}+number)?))'
     rf'(?:[은는이가을를])?(?=\W|$)|(?<!\w)주민(?={H}*[:：=]|{H}+[\d공영일이삼사오육칠팔구])|(?<!\w){STRONG_PAIR}')
@@ -49,7 +65,7 @@ UNIT = re.compile(
 # A continuation can inherit an explicitly labelled field across a single
 # physical line break, never across a blank line, heading, or intervening field.
 OWNER_CONTINUATION = re.compile(
-    rf'[ \t)\]】」,;]*\r?\n{H}*(?:[-*•|]{H}*)?(?:뒤|뒷|끝|나머지|후반|(?ai:back|last)\b)')
+    rf'[ \t)\]】」,;]*\r?\n{H}*(?:[-*•|]{H}*)?{BACK_POSITION}')
 OTHER_START = re.compile(r'''[\s\[({（【"'|｜,，;；/·-]*''')
 OWNER_TAIL = re.compile(rf'(?:[은는이가])?{H}*(?:[:：=|｜)）\]】]|(?:앞|뒤|뒷|마지막|끝)|\d|(?ai:front|back|last)\b)')
 KOREAN_DIGITS = dict(zip('공일이삼사오육칠팔구영','01234567890'))
@@ -68,8 +84,8 @@ CONTINUATION = re.compile(
     rf'''[\s\[({{（【"'|｜•*+-]*(?:(?:고객{H}+)?(?:앞|뒤|뒷|끝|첫|마지막|나머지|전반|후반)|'''
     rf'(?ai:front|back|last)|\d|[공영일이삼사오육칠팔구]{{2}})')
 HEADING = re.compile(r'\s*(?:#{1,6}\s|={3,}\s|---+\s)')
-POSITION_START = re.compile(r'(?:앞|첫|전반|(?ai:front)\b)')
-POSITION_END = re.compile(r'(?:뒤|뒷|끝|나머지|후반|(?ai:back|last)\b)')
+POSITION_START = re.compile(FRONT_POSITION)
+POSITION_END = re.compile(BACK_POSITION)
 POSITIONAL_TAIL = re.compile(
     rf'''(?:앞|뒤|뒷|전반|후반|끝)(?:단|쪽|자리|번호|부분)?[은는이가]?{H}*[:：=]?{H}*["'(\[]?{H}*$''')
 
@@ -252,9 +268,15 @@ def _labelled_fragments(scan):
 # to the original text, including non-ASCII numeric glyphs.
 PAIR_CHARS = 256
 PAIR_LINES = 3
+POSITION_PAIR_LINES = 12
 PAIR_SECTIONS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s|---+\s)')
-STRONG_POSITION_START = re.compile(r'(?:앞|첫|전반)(?:[^\d\r\n]{0,12})[^\S\r\n]*$|(?ai:front)[^\r\n]{0,12}$')
-STRONG_POSITION_END = re.compile(r'(?:뒤|뒷|끝|마지막|나머지|후반)(?:[^\d\r\n]{0,12})[^\S\r\n]*$|(?ai:back|last)[^\r\n]{0,12}$')
+STRONG_POSITION_START = re.compile(rf'{FRONT_POSITION}{POSITION_DECORATION}$')
+STRONG_POSITION_END = re.compile(rf'{BACK_POSITION}{POSITION_DECORATION}$')
+# A complete formatted domestic telephone number is a separate unit, not a
+# source of six/seven-digit fragments for the pair scan.
+PHONE_SEP = rf'{H}*[-./−‐‑–—]{H}*'
+PAIR_PHONE = re.compile(
+    rf'(?<!\w)0(?:10|1[16789]|2|[3-6][1-5]|70){PHONE_SEP}\d{{3,4}}{PHONE_SEP}\d{{4}}(?!\w)')
 # Units must immediately follow the value. Decimal/count notations are not
 # identity evidence by themselves, and cannot clear explicit split positions.
 PAIR_UNIT = re.compile(r'[^\S\r\n]*(?:원|건|점|(?ai:KRW))(?=$|\W)')
@@ -275,8 +297,7 @@ QUANTITY_FIELD = re.compile(
 # two-owner exception or to ask for local, exact human classification.
 IDENTITY_HINT = re.compile(
     rf'주{H}*민|외국인|신분|실명|신원|본인|생년|생일|성별{H}*코드|비밀{H}*번호|인증{H}*(?:번호|코드)|(?ai:\botp\b)|'
-    rf'(?<!\w)(?:앞|첫|뒤|뒷|끝|나머지|전반|후반)(?:{H}*(?:[67]|여섯|일곱))?'
-    rf'(?:{H}*(?:자리|부분|번호|단|쪽))?(?=\W|$)|'
+    rf'{FRONT_POSITION}|{BACK_POSITION}|'
     rf'(?ai:\b(?:rrn|ssn|resident|social{H}+security|front|back|last|korean{H}+id)\b)')
 FIELD_DIVIDER = re.compile(r'[;；/,，|｜│]')
 BIRTH_FIELD = re.compile(rf'{FIELD_LEAD}(?:생년(?:{H}*월일)?|생일|출생{H}*(?:일자|일|날짜))'
@@ -292,7 +313,11 @@ def _shape_pairs(scan):
 
     candidates = []
     cursor = 0
-    for group in _number_groups(scan, 0, len(scan), pair_scan=True):
+    # Scan each region separately so no synthetic candidate can straddle a phone.
+    phones = tuple(PAIR_PHONE.finditer(scan))
+    regions = zip((0, *(m.end() for m in phones)), (*(m.start() for m in phones), len(scan)))
+    for group in (group for lo, hi in regions
+                  for group in _number_groups(scan, lo, hi, pair_scan=True)):
         for shape in _shapes(group, pair_scan=True):
             a,b = shape[0][0],shape[-1][1]
             number = ''.join(p[2] for p in shape)
@@ -314,6 +339,18 @@ def _shape_pairs(scan):
         return (STRONG_POSITION_START.search(front[5])
                 and STRONG_POSITION_END.search(back[5]))
 
+    def extended_positions(front, back):
+        rear = STRONG_POSITION_END.search(back[5])
+        if rear is None or not (STRONG_POSITION_START.search(front[5]) or BIRTH_FIELD.search(front[5])):
+            return False
+        # The suffix must belong to this ID, not a named business field.
+        lead = back[5][:rear.start()]
+        if (front[4][0] in ('other', 'phone') or back[4][0] in ('other', 'phone')
+                or NUMBER_FIELD.search(lead) or QUANTITY_FIELD.search(lead)
+                or any(PAIR_UNIT.match(scan, item[1]) for item in (front, back))):
+            return False
+        return True
+
     def eligible(front,back):
         if not date_shape(front[2],back[2][0]):
             # Labels on these exact fields are stronger than a malformed
@@ -328,7 +365,8 @@ def _shape_pairs(scan):
         if right[0]-left[1] > PAIR_CHARS:
             return False
         gap=scan[left[1]:right[0]]
-        if len(LINE_BREAK.findall(gap)) > PAIR_LINES or PAIR_SECTIONS.search('\n'+gap):
+        limit = POSITION_PAIR_LINES if extended_positions(front,back) else PAIR_LINES
+        if len(LINE_BREAK.findall(gap)) > limit or PAIR_SECTIONS.search('\n'+gap):
             return False
         front_owner,back_owner=front[4][1],back[4][1]
         if front_owner and back_owner and front[4][0]=='other' and back[4][0]=='other':

@@ -5,11 +5,16 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'evaluation'/'ci'))
-from identity_regressions import gate
+from identity_regressions import gate, separated_gate
 from identity_date import date_shape
 
 
 class GateInvariant(unittest.TestCase):
+    def test_separated_identity_fields_and_business_controls(self):
+        totals, errors = separated_gate()
+        self.assertEqual(totals, {'identity': 133, 'business': 9})
+        self.assertEqual(errors, [])
+
     def test_shared_calendar_evidence_never_depends_on_age_or_checksum(self):
         for digits,code in (('000229','3'),('20000229','8'),('18730214','9'),
                             ('19010228','2'),('19991231','*')):

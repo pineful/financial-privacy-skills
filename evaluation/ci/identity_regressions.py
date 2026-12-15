@@ -69,6 +69,63 @@ def delivered(prompt):
     return json.loads(outputs[0])['prompt']
 
 
+def separated_records():
+    fronts = ('생년월일', '생일', '출생일', '앞자리', '앞 6자리', '앞 여섯 자리')
+    backs = ('번호 뒤 7자리', '뒷 7자리', '뒤 7자리:', '끝 7자리',
+             '나머지 7자리', '뒷자리', '뒤 일곱 자리')
+    combinations = [(a,b,n,False) for a,b,n in product(fronts,backs,(0,4,8))]
+    combinations.extend(('생년월일',b,8,True) for b in backs)
+    head = '연락처 010-0000-0000'
+    for i,(a,b,gap,reverse) in enumerate(combinations):
+        front,rear = '760229', f'1427{i:03d}'
+        pair = [f'{a} {front}',f'{b} {rear}']
+        if reverse:
+            pair.reverse()
+        lines = [head,pair[0],*(f'상담 메모 {n+1}' for n in range(gap)),pair[1]]
+        newline = ('\n','\r\n','\r')[i%3]
+        yield f'far/{i:03}', newline.join(lines), (front,rear), ()
+    notes = ''.join(f'상담 메모 {i}\n' for i in range(1,5))
+    for i,(line,value) in enumerate((
+            ('나머지 1500000원','1500000'), ('계약번호 끝 7자리 7340286','7340286'),
+            ('후반 처리 건수 1234567건','1234567'), ('카드 뒷자리 7340286','7340286'),
+            ('계좌 뒤 7자리 7340286','7340286'), ('뒤 3자리 7340286','7340286'),
+            ('일련 번호 뒤 7자리 7340286','7340286'),
+            ('# 새 기록\n뒷자리 7340286','7340286'),
+            ('별도 메모\n'*9+'뒷자리 7340286','7340286'),
+    )):
+        yield f'far/business/{i:02}', head+'\n생년월일 760229\n'+notes+line, (), (value,)
+
+
+def separated_gate():
+    from identity_residual_review import UnresolvedIdentity
+    from reversible_file import make_mask, restore_bytes
+    failures = []
+    totals = Counter()
+    for ident,memo,secret,keep in separated_records():
+        totals['identity' if secret else 'business'] += 1
+        raw = (CANARY+memo).encode()
+        try:
+            masked,mapping = make_mask(raw,'.txt','auto',prompt=True)
+        except UnresolvedIdentity:
+            failures.append(f'{ident}: unexpected local hold')
+            continue
+        copy = masked.decode()
+        received = delivered(copy)
+        if restore_bytes(masked,mapping) != raw:
+            failures.append(f'{ident}: restore mismatch')
+        if received != copy:
+            failures.append(f'{ident}: mock delivery not byte-exact')
+        if secret and delivered(memo) is not None:
+            failures.append(f'{ident}: unmasked prompt reached the mock receiver')
+        if any(part in copy or (received is not None and part in received) for part in secret):
+            failures.append(f'{ident}: unmasked fragment in copy or mock delivery')
+        if keep and '760229' in copy:
+            failures.append(f'{ident}: birth date in business control did not mask')
+        if any(part not in copy or received is None or part not in received for part in keep):
+            failures.append(f'{ident}: business value did not survive')
+    return dict(totals), failures
+
+
 def score():
     from identity_pair_review import IdentityPairReview
     from identity_residual_review import UnresolvedIdentity
@@ -165,7 +222,9 @@ def main():
     old, floor=baseline['historical'], baseline['accepted_floor']
     print(json.dumps({'baseline':summarize(old),'accepted_floor':summarize(floor),
                       'current':summarize(current)},sort_keys=True))
-    errors=gate(old,floor)+gate(floor,current)
+    totals, separated_errors = separated_gate()
+    print(json.dumps({'separated_positions': totals, 'failures':len(separated_errors)},sort_keys=True))
+    errors=gate(old,floor)+gate(floor,current)+separated_errors
     job_summary(summarize(old),summarize(current),errors)
     for error in errors:
         print(error,file=sys.stderr)

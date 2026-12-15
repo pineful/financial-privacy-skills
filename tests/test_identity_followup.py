@@ -89,6 +89,32 @@ class IdentityFollowupTest(unittest.TestCase):
                  reviewed_identity=review)
         self.assertEqual(received, [payload])
 
+    def test_formatted_phone_does_not_own_next_business_pair(self):
+        for note in ("갱신일 251128 / 일련 번호 7340286",
+                     "가입일 251128 / 계약번호 7340286"):
+            with self.subTest(note=note):
+                raw = ("연락처 010-0000-0000\n"+note).encode()
+                preview = IdentityPairReview(raw, {}, None, None, preview=True)
+                plan = make_mask(raw, ".txt", None, prompt=True, identity_review=preview)
+                self.assertEqual([row["number"] for row in plan["locations"]], [1])
+                selected = IdentityPairReview(raw, {}, None, None, approval=plan["review_digest"],
+                                              business=("1",))
+                masked, mapping = make_mask(raw, ".txt", None, prompt=True, identity_review=selected)
+                self.assertIn(note.encode(),masked)
+                self.assertNotIn(b"010-0000-0000",masked)
+                self.assertEqual(restore_bytes(masked,mapping),raw)
+                blob = json.dumps({"destination": DEST, "prompt": masked.decode()},
+                                  ensure_ascii=False).encode()
+                digest = hashlib.sha256(blob).hexdigest()
+                handoff = Handoff(blob,digest)
+                received = []
+                with self.assertRaises(ValueError):
+                    dispatch(handoff,digest,DEST,received.append,full_input_byte_limit=MAX_BYTES)
+                self.assertEqual(received,[])
+                dispatch(handoff,digest,DEST,received.append,full_input_byte_limit=MAX_BYTES,
+                         reviewed_identity=review_identity_spans(handoff))
+                self.assertEqual(received,[blob])
+
     def test_workbook_masking_and_exact_restore(self):
         note = "확인 2235209 / 87년12월24일"
         wb = Workbook()
