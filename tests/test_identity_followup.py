@@ -3,6 +3,7 @@ import json
 import hashlib
 from io import BytesIO
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -17,6 +18,7 @@ from evaluation.ci.identity_layout_cases import (
     leading_hyphen_and_column_layouts, long_business_controls,
     multi_record_and_wrapped_layouts, ordinary_layouts,
     protected_layouts, spaced_and_formatted_birth_columns, spaced_column_business_controls,
+    structured_birth_business_controls, structured_birth_column_layouts,
 )
 
 DEST = "selected-ai:synthetic-capture"
@@ -137,7 +139,10 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertEqual(len(column_layouts), 45)
         spaced_columns = list(spaced_and_formatted_birth_columns())
         self.assertEqual(len(spaced_columns), 24)
-        cases = layouts + additional + followup + new_layouts + column_layouts + spaced_columns
+        structured_columns = list(structured_birth_column_layouts())
+        self.assertEqual(len(structured_columns), 186)
+        cases = (layouts + additional + followup + new_layouts + column_layouts
+                 + spaced_columns + structured_columns)
         for case, (kind, note, values) in enumerate(cases):
             with self.subTest(case=case, kind=kind):
                 raw = note.encode()
@@ -163,7 +168,9 @@ class IdentityFollowupTest(unittest.TestCase):
                 self.assertEqual(received, [payload])
 
     def test_frozen_ordinary_controls_preserve_masking_policy(self):
-        for case, (note, value, retained) in enumerate((*ordinary_layouts(), *long_business_controls(), *column_business_controls(), *spaced_column_business_controls())):
+        controls = (*ordinary_layouts(), *long_business_controls(), *column_business_controls(),
+                    *spaced_column_business_controls(), *structured_birth_business_controls())
+        for case, (note, value, retained) in enumerate(controls):
             with self.subTest(case=case):
                 raw = f"Email: test@example.invalid\n{note}".encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)
@@ -176,6 +183,29 @@ class IdentityFollowupTest(unittest.TestCase):
                 dispatch(Handoff(payload, digest), digest, DEST, received.append,
                          full_input_byte_limit=MAX_BYTES)
                 self.assertEqual(received, [payload])
+
+    def test_large_numbered_business_list_finishes_and_preserves_values(self):
+        # 30 s is a broad upper bound, not a benchmark target. Isolating the
+        # scan makes CI kill a stalled regression instead of waiting minutes.
+        code = r'''
+import sys
+sys.path.insert(0, 'scripts')
+from reversible_file import make_mask, restore_bytes
+rows = "\n".join(f"{i}) 업무 {3456788+i} 처리" for i in range(1, 1001))
+raw = ("Email: test@example.invalid\n" + rows).encode()
+masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+assert b"test@example.invalid" not in masked, "Email was not masked"
+assert masked.endswith(rows.encode()), "Synthetic business list values were changed"
+assert restore_bytes(masked, mapping) == raw
+'''
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+                capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail("Masking a 1000-row synthetic business list exceeded 30 seconds")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_soft_identity_context_and_guard_only_values_make_safe_copy(self):
         for example, secrets in (

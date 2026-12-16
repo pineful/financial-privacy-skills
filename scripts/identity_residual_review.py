@@ -147,10 +147,34 @@ def _wrapped_rear(text, start, group, nxt, number):
     return bool(BIRTH_FIELD.search(line)) and have < 6 and have + len(number) <= 6
 
 
+LIST_MARKER_TAIL = re.compile(r'[.)]?[^\S\r\n]+(?=[\d*xX●•])')
+
+
+def _span(a, b):
+    left, right = sorted((a, b), key=lambda c: c[0])
+    return right[0] - left[1]
+
+
+def _list_marker(text, m):
+    """A bullet or item number opening a line ("• 760919", "1) 2123048") is
+    list layout, not part of the value after it."""
+    if not (m[0] in ('•', '*') or (m[0].isdecimal() and len(m[0]) <= 2)):
+        return False
+    tail = LIST_MARKER_TAIL.match(text, m.end())
+    if not tail or (m[0].isdecimal() and text[m.end()] not in '.)'):
+        return False
+    i = m.start()
+    while i > 0 and text[i-1] in ' \t':
+        i -= 1
+    return i == 0 or text[i-1] in '\r\n'
+
+
 def _number_groups(text, start, end, *, pair_scan=False):
     """Collect normalized numeric units, but retain exact raw coordinates."""
     group = []
     for m in (PAIR_CHUNK if pair_scan else CHUNK).finditer(text,start,end):
+        if _list_marker(text, m):
+            continue
         if m.lastgroup == 'rear_glued':
             boundary = m.start()
             if group and _joinable(text[group[-1][1]:boundary], pair_scan=True):
@@ -340,15 +364,23 @@ ROSTER_VALUE = re.compile(r'\d')
 ROSTER_PAIR_CHARS = PAIR_CHARS * 4
 
 
+COLUMN_SPACER = 2
+
+
 def _without_spacer_lines(gap):
-    # One empty line between two filled lines is spacing inside a column
-    # ("760919", "", "820311"). A longer run of empty lines still counts.
+    # Up to COLUMN_SPACER empty lines between two filled lines are spacing
+    # inside a column ("760919", "", "", "820311"). A longer run still counts.
     lines = LINE_BREAK.split(gap)
     last = len(lines) - 1
-    kept = [line for i, line in enumerate(lines)
-            if not (0 < i < last and not line.strip()
-                    and (i == 1 or lines[i-1].strip())
-                    and (i + 1 == last or lines[i+1].strip()))]
+    kept, run = [], []
+    for i, line in enumerate(lines):
+        if 0 < i < last and not line.strip():
+            run.append(line)
+            continue
+        if len(run) > COLUMN_SPACER:
+            kept.extend(run)
+        run = []
+        kept.append(line)
     return '\n'.join(kept)
 
 
@@ -620,13 +652,28 @@ def _shape_pairs(scan):
             if len(back[2]) != 7 or back[:2] in paired or back[:2] in claimed:
                 continue
             blocked = set()
-            for j in sorted((j for j in range(len(candidates)) if abs(j-i) > 1),
+            # Each side is scanned outward once: what lies between back and a
+            # nearer front also lies between back and every further one.
+            seen = {True: (i, False), False: (i, False)}
+            def between_blocked(j, i=i, seen=seen):
+                side = j > i
+                edge, hit = seen[side]
+                step = 1 if side else -1
+                while not hit and edge + step != j:
+                    edge += step
+                    hit = intervening_seven_digit(candidates[edge])
+                seen[side] = (edge, hit)
+                return hit
+            # eligible() refuses any pair further apart than ROSTER_PAIR_CHARS,
+            # so only nearer candidates are searched; a long list of numbers
+            # otherwise costs cubic time.
+            for j in sorted((j for j in range(len(candidates)) if abs(j-i) > 1
+                             and _span(candidates[j], back) <= ROSTER_PAIR_CHARS),
                             key=lambda j: abs(j-i)):
                 if (j > i) in blocked:
                     continue
                 front = candidates[j]
-                lo,hi = sorted((i,j))
-                if any(intervening_seven_digit(c) for c in candidates[lo+1:hi]):
+                if between_blocked(j):
                     # Another 7-digit value is closer on this side; don't skip
                     # over it, but keep looking on the other side.
                     blocked.add(j > i)

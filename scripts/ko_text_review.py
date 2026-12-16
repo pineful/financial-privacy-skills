@@ -168,19 +168,44 @@ LABELED_PERSON=re.compile(
 NON_NAME_FIELD_VALUE={'미정','없음','미기재','비공개','미입력','확인필요'}
 DOB_SHORT=re.compile(r'(?<!\d)(\d{6}|\d{8})(?!\d)')
 DOB_HINT=re.compile(r'생년월일|출생(?:일|일자)?|생일|태어[난났]|DOB|date of birth',re.I)
-DOB_HEADER=re.compile(r'[ \t]*(?:생년월일|출생(?:일|일자)?|생일|DOB|date of birth)[ \t]*:?[ \t]*',re.I)
-DOB_CELL=re.compile(r'[ \t]*(?:[가-힣]{2,4}[ \t]+)?(?:\d{6}(?:\d{2})?|(?:19|20)\d{2}(?:년[ \t]*|[ \t]*[-./][ \t]*)\d{1,2}(?:월[ \t]*|[ \t]*[-./][ \t]*)\d{1,2}일?)[ \t]*')
+DOB_LABEL=r'(?:생년월일|출생(?:일|일자)?|생일|(?:DOB|date of birth)(?![a-z]))'
+# A birth column header names the birth field and at most other column names
+# or a width hint; it holds no value. A cell holds exactly one date, with at
+# most a list mark, a name and a short note around it, and no other digit.
+DOB_HEADER=re.compile(r'[ \t\[(<]*(?:(?:성명|이름|고객명|고객)[ \t]*[/|,:\t]?[ \t]*)?'+DOB_LABEL+
+                      r'[ \t]*(?:[(\[][ \t]*(?:[68]자리|YYMMDD|YYYYMMDD)[ \t]*[)\]]|목록|[\])>])?[ \t]*[:：]?[ \t]*',re.I)
+DOB_TOKEN=(r'(?P<tok>(?P<date>\d{6}(?:\d{2})?)|(?P<y>(?:19|20)?\d{2})(?:년[ \t]*|[ \t]*[-./][ \t]*)'
+           r'(?P<m>\d{1,2})(?:월[ \t]*|[ \t]*[-./][ \t]*)(?P<d>\d{1,2})일?)')
+DOB_CELL=re.compile(r'[ \t]*(?:(?:[-•·*]|\d{1,2}[.)])[ \t]+)?(?:[가-힣]{2,4}(?:[ \t]*(?:고객님|고객|님))?[ \t]+)?'
+                    +DOB_TOKEN+r'(?:[ \t]*[^\d\r\n]{0,12})?')
+COLUMN_SPACER=2
+
+def _cell_date(m):
+    if m['date']:return date_shape(m['date'])
+    y=m['y'];years=[y] if len(y)==4 else ['19'+y,'20'+y]
+    return any(valid_date(v,m['m'],m['d']) for v in years)
 
 def dob_columns(text):
-    # A column of bare dates under a header line holding only a birth label
-    # belongs to that label however long the column is. One linear pass.
-    spans=[];header=False;blank=False
+    # Date cells under a birth header belong to it however long the column is.
+    # Empty lines may space the column evenly: the spacing set before the first
+    # cell (at least one, at most COLUMN_SPACER lines) may not grow later.
+    # Returns the spans of the dates themselves. One linear pass.
+    spans=[];header=False;run=0;allowed=1;cells=0
     for line in re.finditer(r'[^\r\n]*(?:\r\n|\r|\n|$)',text):
         if not line.group():break
         body=re.sub(r'(?:\r\n|\r|\n)$','',line.group())
-        if DOB_HEADER.fullmatch(body):header=True;blank=False;continue
-        if header and DOB_CELL.fullmatch(body):spans.append((line.start(),line.start()+len(body)));blank=False;continue
-        if header and not body.strip() and not blank:blank=True;continue
+        if DOB_HEADER.fullmatch(body):header=True;run=0;allowed=1;cells=0;continue
+        if not header:continue
+        if not body.strip():
+            run+=1
+            if run>(allowed if cells else COLUMN_SPACER):header=False
+            continue
+        cell=DOB_CELL.fullmatch(body)
+        if cell and _cell_date(cell):
+            if not cells:allowed=max(1,run)
+            cells+=1;run=0
+            spans.append((line.start()+cell.start('tok'),line.start()+cell.end('tok')))
+            continue
         header=False
     return spans
 MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
@@ -435,7 +460,8 @@ def local_candidates(text, *, mask_amounts=False):
     columns=dob_columns(text);column_starts=[a for a,_ in columns]
     def in_column(m):
         i=bisect_right(column_starts,m.start())-1
-        return i>=0 and m.end()<=columns[i][1]
+        return i>=0 and m.start()<columns[i][1]
+    for a,b in columns:hits.append((a,b,'BIRTH_DATE'))
     for m in DOB.finditer(text):
         y,mo,d=m['y'],m['m'],m['d']
         # An unlabeled ordinary date is not masked. A context-person in the same

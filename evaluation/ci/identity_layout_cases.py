@@ -229,3 +229,59 @@ def spaced_column_business_controls():
             ("만기일", "1973-09-15", "1973-09-15", 2),
         ):
             yield separator.join([head] + [""] * blanks + [tail]), value, True
+
+
+def structured_birth_column_layouts():
+    """Cross format and spacing axes using synthetic values only."""
+    raw_dates = ("670114", "780216", "690408", "810619", "720325", "830726")
+    rears = ("2123048", "1452093", "2593074", "1342075", "2715026", "1826057")
+    names = ("홍길동 고객님", "김하나님", "박누리 고객", "최가람", "이나래", "정하늘")
+    for eol in ("\n", "\r\n", "\r"):
+        for mark, blanks in product(("• ", "* ", "- ", "1) ", "1. ", ""), (0, 2)):
+            marks = [f"{n}{mark[1:]}" if mark.startswith("1") else mark for n in range(1, 7)]
+            gap = [""] * blanks
+            rows = ["생년월일", *gap]
+            for bullet, date in zip(marks, raw_dates):
+                rows.extend((bullet + date, *gap))
+            rows.extend(("뒷자리", *gap))
+            for bullet, rear in zip(marks, rears):
+                rows.extend((bullet + rear, *gap))
+            yield "structured_list_pair", eol.join(rows), raw_dates + rears
+        for head, fmt, trailing in product(
+            ("생년월일(6자리)", "[생년월일]", "생년월일 목록", "DOB", "성명 / 생년월일"),
+            ("short", ".", "-", "/", "ko"), (False, True)
+        ):
+            formatted = tuple(
+                x if fmt == "short" else
+                f"{x[:2]}년 {int(x[2:4])}월 {int(x[4:])}일" if fmt == "ko" else
+                fmt.join((x[:2], x[2:4], x[4:])) for x in raw_dates
+            )
+            rows = [head]
+            for i, (name, date) in enumerate(zip(names, formatted)):
+                if trailing:
+                    rows += ["", ""]
+                mark = ("• " if i % 2 == 0 else "* ") if trailing else ""
+                suffix = (" (본인 확인)" if i % 2 == 0 else " 재확인 필요") if trailing else ""
+                rows.append(f"{mark}{name} {date}{suffix}")
+            yield "structured_birth_decorations", eol.join(rows), formatted
+
+
+def structured_birth_business_controls():
+    """List decoration and a birth-related phrase alone don't imply a birth column."""
+    for note, value in (
+        ("1) 3456789 승인", "3456789"),
+        ("2. 3456789 승인", "3456789"),
+        ("• 7340286 계약 갱신", "7340286"),
+        ("* 7340286 계약 갱신", "7340286"),
+        ("1. 251128 접수", "251128"),
+        ("생년월일 확인 건수\n1) 123456", "123456"),
+        ("성명 생년월일 확인 여부\n• 123456 업무 건수", "123456"),
+        ("가입일\n\n\n• 251128", "251128"),
+        ("만기일\n\n\n• 1976-09-19", "1976-09-19"),
+        ("거래번호\n1) 3456789 처리\n2) 3456790 처리", "3456790"),
+        ("성명 / 가입일\n* 합성 251128", "251128"),
+        ("생년월일\n670114\n780216\n690408\n\n\n\n• 730915", "730915"),
+        ("생년월일\n670114\n780216\n690408\n다음 업무\n• 730915", "730915"),
+        ("생년월일\n670114\n780216\n690408\n업무 42\n* 730915", "730915"),
+    ):
+        yield note, value, True
