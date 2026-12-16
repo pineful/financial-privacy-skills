@@ -16,7 +16,7 @@ from evaluation.ci.identity_layout_cases import (
     column_business_controls, hyphenated_and_roster_layouts, indexed_multi_line_layouts,
     leading_hyphen_and_column_layouts, long_business_controls,
     multi_record_and_wrapped_layouts, ordinary_layouts,
-    protected_layouts,
+    protected_layouts, spaced_and_formatted_birth_columns, spaced_column_business_controls,
 )
 
 DEST = "selected-ai:synthetic-capture"
@@ -135,7 +135,9 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertEqual(len(new_layouts), 42)
         column_layouts = list(leading_hyphen_and_column_layouts())
         self.assertEqual(len(column_layouts), 45)
-        cases = layouts + additional + followup + new_layouts + column_layouts
+        spaced_columns = list(spaced_and_formatted_birth_columns())
+        self.assertEqual(len(spaced_columns), 24)
+        cases = layouts + additional + followup + new_layouts + column_layouts + spaced_columns
         for case, (kind, note, values) in enumerate(cases):
             with self.subTest(case=case, kind=kind):
                 raw = note.encode()
@@ -161,7 +163,7 @@ class IdentityFollowupTest(unittest.TestCase):
                 self.assertEqual(received, [payload])
 
     def test_frozen_ordinary_controls_preserve_masking_policy(self):
-        for case, (note, value, retained) in enumerate((*ordinary_layouts(), *long_business_controls(), *column_business_controls())):
+        for case, (note, value, retained) in enumerate((*ordinary_layouts(), *long_business_controls(), *column_business_controls(), *spaced_column_business_controls())):
             with self.subTest(case=case):
                 raw = f"Email: test@example.invalid\n{note}".encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)

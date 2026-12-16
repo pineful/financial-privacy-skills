@@ -338,6 +338,20 @@ POSITION_PAIR_LINES = 12
 LABELLED_PAIR_LINES = 24
 ROSTER_VALUE = re.compile(r'\d')
 ROSTER_PAIR_CHARS = PAIR_CHARS * 4
+
+
+def _without_spacer_lines(gap):
+    # One empty line between two filled lines is spacing inside a column
+    # ("760919", "", "820311"). A longer run of empty lines still counts.
+    lines = LINE_BREAK.split(gap)
+    last = len(lines) - 1
+    kept = [line for i, line in enumerate(lines)
+            if not (0 < i < last and not line.strip()
+                    and (i == 1 or lines[i-1].strip())
+                    and (i + 1 == last or lines[i+1].strip()))]
+    return '\n'.join(kept)
+
+
 PAIR_SECTIONS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s|---+\s)')
 PAIR_HEADINGS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s)')
 STRONG_POSITION_START = re.compile(rf'{FRONT_POSITION}{POSITION_DECORATION}$')
@@ -515,13 +529,15 @@ def _shape_pairs(scan):
             return False
         gap=scan[left[1]:right[0]]
         extended = extended_positions(front,back)
-        roster = extended and labelled_rear(front, back) and roster_chain(gap)
+        # A column spaced with single empty lines is the same column.
+        counted = _without_spacer_lines(gap) if extended else gap
+        roster = extended and labelled_rear(front, back) and roster_chain(counted)
         # A roster's long lines stretch characters as well as lines.
         if span > PAIR_CHARS and not roster:
             return False
         limit = (LABELLED_PAIR_LINES if roster
                  else POSITION_PAIR_LINES if extended else PAIR_LINES)
-        if len(LINE_BREAK.findall(gap)) > limit:
+        if len(LINE_BREAK.findall(counted)) > limit:
             return False
         first_break = LINE_BREAK.search(gap)
         complete_lines = LINE_BREAK.sub('\n', gap[first_break.start():]) if first_break else ''

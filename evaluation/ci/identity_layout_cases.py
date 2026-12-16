@@ -187,3 +187,45 @@ def column_business_controls():
             "2510" + separator + "-985원"), True
         yield separator.join(("업무 메모 뒷자리 2510", "-985 전달")), (
             "2510" + separator + "-985"), True
+
+
+def spaced_and_formatted_birth_columns():
+    """Synthetic birth columns with spacing, names and formatted dates."""
+    dates = ("670114", "780216", "690408", "810619", "720325", "830726")
+    rears = ("2123048", "1452093", "2593074", "1342075", "2715026", "1826057")
+    names = ("홍길동", "김하나", "박누리", "최가람", "이나래", "정하늘")
+    for separator in ("\n", "\r\n", "\r"):
+        for blanks in ("", " \t"):
+            rows = ["생년월일"]
+            for value in dates:
+                rows.extend((blanks, value))
+            rows.append("뒷자리")
+            for value in rears:
+                rows.extend((blanks, value))
+            yield "spaced_birth_and_rear_columns", separator.join(rows), dates + rears
+        named = tuple(f"{name} {date}" for name, date in zip(names, dates))
+        for with_rears in (False, True):
+            rear_rows = ("뒷자리", *(f"{name} {rear}" for name, rear in zip(names, rears))) if with_rears else ()
+            yield "named_birth_column", separator.join(("생년월일", *named, *rear_rows)), (
+                dates + rears if with_rears else dates
+            )
+        for mark in ("-", ".", "/", "ko"):
+            formatted = tuple(
+                f"19{x[:2]}년 {int(x[2:4])}월 {int(x[4:])}일" if mark == "ko"
+                else mark.join(("19" + x[:2], x[2:4], x[4:])) for x in dates
+            )
+            yield "formatted_birth_column", separator.join(("생년월일:", *formatted)), formatted
+
+
+def spaced_column_business_controls():
+    """A spacer is not an unlimited bridge or a substitute for a birth header."""
+    for separator in ("\n", "\r\n", "\r"):
+        note = separator.join(("생년월일:", "670114", "780216", "690408", "810619",
+                               "", " \t", "730915"))
+        yield note, "730915", True
+        for head, tail, value, blanks in (
+            ("상담 251128 접수", "전표 3456789 처리", "3456789", 16),
+            ("기준일 251128", "일련 번호 7340286", "7340286", 14),
+            ("만기일", "1973-09-15", "1973-09-15", 2),
+        ):
+            yield separator.join([head] + [""] * blanks + [tail]), value, True
