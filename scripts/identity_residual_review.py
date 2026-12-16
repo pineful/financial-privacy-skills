@@ -127,16 +127,19 @@ def _logical(raw):
 
 
 WRAP_GAP = re.compile(r'[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*')
+# A labelled rear may also carry a line-end hyphen where it wraps.
+REAR_WRAP_GAP = re.compile(r'[^\S\r\n]*[-‐‑–—]?[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*')
 
 
 def _wrapped_rear(text, start, group, nxt, number):
     """A labelled rear or birth value may wrap onto following lines."""
-    if not WRAP_GAP.fullmatch(text, group[-1][1], nxt):
-        return False
     line = LINE_BREAK.split(text[max(start, group[0][0]-PAIR_CHARS):group[0][0]])[-1]
     have = sum(len(p[2]) for p in group)
     if REAR_ID_POSITION.search(line):
-        return have < 7 and have + len(number) <= 7
+        return (bool(REAR_WRAP_GAP.fullmatch(text, group[-1][1], nxt))
+                and have < 7 and have + len(number) <= 7)
+    if not WRAP_GAP.fullmatch(text, group[-1][1], nxt):
+        return False
     # Only a six-digit birth date is rebuilt; a complete one never absorbs
     # a following line.
     return bool(BIRTH_FIELD.search(line)) and have < 6 and have + len(number) <= 6
@@ -327,6 +330,11 @@ def _labelled_fragments(scan):
 PAIR_CHARS = 256
 PAIR_LINES = 3
 POSITION_PAIR_LINES = 12
+# A birth-labelled front and an ID-position-labelled rear may sit farther
+# apart only inside a roster: another labelled birth or rear value lies
+# between them, e.g. a list of birth dates followed by a list of rears.
+LABELLED_PAIR_LINES = 24
+ROSTER_VALUE = re.compile(r'\d')
 PAIR_SECTIONS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s|---+\s)')
 PAIR_HEADINGS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s)')
 STRONG_POSITION_START = re.compile(rf'{FRONT_POSITION}{POSITION_DECORATION}$')
@@ -474,6 +482,20 @@ def _shape_pairs(scan):
             return False
         return True
 
+    def roster_chain(gap):
+        # Labelled birth/rear lines between the pair must link it in steps of
+        # at most POSITION_PAIR_LINES; plain notes alone never stretch it.
+        lines = LINE_BREAK.split(gap)
+        anchors = [0]
+        for i, line in enumerate(lines[1:-1], 1):
+            value = ROSTER_VALUE.search(line)
+            if value and (BIRTH_FIELD.search(line[:value.start()])
+                          or REAR_ID_POSITION.search(line[:value.start()])):
+                anchors.append(i)
+        anchors.append(len(lines) - 1)
+        return len(anchors) > 2 and all(
+            b - a <= POSITION_PAIR_LINES for a, b in zip(anchors, anchors[1:]))
+
     def eligible(front,back):
         if not date_shape(front[2],back[2][0]):
             # Labels on these exact fields are stronger than a malformed
@@ -489,7 +511,9 @@ def _shape_pairs(scan):
             return False
         gap=scan[left[1]:right[0]]
         extended = extended_positions(front,back)
-        limit = POSITION_PAIR_LINES if extended else PAIR_LINES
+        limit = (LABELLED_PAIR_LINES if extended and labelled_rear(front, back)
+                 and roster_chain(gap)
+                 else POSITION_PAIR_LINES if extended else PAIR_LINES)
         if len(LINE_BREAK.findall(gap)) > limit:
             return False
         first_break = LINE_BREAK.search(gap)

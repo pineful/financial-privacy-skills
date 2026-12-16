@@ -13,7 +13,8 @@ from identity_residual_review import UnresolvedIdentity
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes, restore_workbook
 from openpyxl import Workbook, load_workbook
 from evaluation.ci.identity_layout_cases import (
-    indexed_multi_line_layouts, multi_record_and_wrapped_layouts, ordinary_layouts,
+    hyphenated_and_roster_layouts, indexed_multi_line_layouts, long_business_controls,
+    multi_record_and_wrapped_layouts, ordinary_layouts,
     protected_layouts,
 )
 
@@ -129,7 +130,9 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertEqual(len(additional), 54)
         followup = list(indexed_multi_line_layouts())
         self.assertEqual(len(followup), 27)
-        for case, (kind, note, values) in enumerate(layouts + additional + followup):
+        new_layouts = list(hyphenated_and_roster_layouts())
+        self.assertEqual(len(new_layouts), 42)
+        for case, (kind, note, values) in enumerate(layouts + additional + followup + new_layouts):
             with self.subTest(case=case, kind=kind):
                 raw = note.encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)
@@ -154,7 +157,7 @@ class IdentityFollowupTest(unittest.TestCase):
                 self.assertEqual(received, [payload])
 
     def test_frozen_ordinary_controls_preserve_masking_policy(self):
-        for case, (note, value, retained) in enumerate(ordinary_layouts()):
+        for case, (note, value, retained) in enumerate((*ordinary_layouts(), *long_business_controls())):
             with self.subTest(case=case):
                 raw = f"Email: test@example.invalid\n{note}".encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)
@@ -288,5 +291,6 @@ class IdentityFollowupTest(unittest.TestCase):
 
     def test_explicit_uncovered_fragment_still_holds(self):
         for note in ("SSN 뒷자리 2452087", "주민번호 730117-\n2850916"):
-            with self.subTest(note=note), self.assertRaises(UnresolvedIdentity):
-                make_mask(note.encode(), ".txt", None, prompt=True)
+            for prompt in (False, True):
+                with self.subTest(note=note, prompt=prompt), self.assertRaises(UnresolvedIdentity):
+                    make_mask(note.encode(), ".txt", None, prompt=prompt)

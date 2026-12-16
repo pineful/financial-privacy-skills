@@ -102,3 +102,44 @@ def indexed_multi_line_layouts():
             ("출생일 76.09.13", "1) 서류 확인", "입금 1,200,000원",
              "승인 3456791", "상담 메모", "끝 7자리,1-356780")
         ), ("76.09.13", "1-356780")
+
+
+def hyphenated_and_roster_layouts():
+    """Cross-platform wraps and labelled rosters beyond the short distance."""
+    records = (
+        ("670114", "2123048"), ("780216", "1452093"),
+        ("690408", "2593074"), ("810619", "1342075"),
+        ("720325", "2715026"), ("830726", "1826057"),
+        ("740827", "2637081"), ("850929", "1943062"),
+    )
+    separators = ("\n", "\r\n", "\r")
+    birth, rear = "740310", "1572863"
+    for dash, width, separator in product(("-", "‐", "‑", "–", "—"), (2, 4), separators):
+        wrapped = rear[:width] + dash + separator + "  " + rear[width:]
+        yield "hyphenated_rear", separator.join(
+            (f"생년월일 {birth}", f"뒷자리 {wrapped} (이어서)")
+        ), (birth, wrapped)
+
+    for count, notes, separator in product((7, 8), (6, 7), separators):
+        selected = records[:count]
+        lines = ([f"생년월일 {birth}" for birth, _ in selected] + ["비고"] * notes
+                 + [f"뒷자리 {rear}" for _, rear in selected])
+        yield "extended_labelled_roster", separator.join(lines), tuple(
+            value for pair in selected for value in pair
+        )
+
+
+def long_business_controls():
+    for separator in ("\n", "\r\n", "\r"):
+        for births, label in (
+            (("760229",), "뒷자리"),
+            (("760229", "670114"), "카드 뒷자리"),
+            # With only notes across the long gap, do not infer a roster.
+            (("760229", "670114"), "뒷자리"),
+        ):
+            value = "7340286"
+            note = separator.join([f"생년월일 {birth}" for birth in births]
+                                  + ["업무 메모"] * 14 + [f"{label} {value}"])
+            yield note, value, True
+        yield separator.join(("메모 뒷자리 2510-", "985 전달")), (
+            "2510-" + separator + "985"), True
