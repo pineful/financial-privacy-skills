@@ -130,14 +130,16 @@ WRAP_GAP = re.compile(r'[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*')
 
 
 def _wrapped_rear(text, start, group, nxt, number):
-    """A rear labelled on its own line may wrap once onto the next line."""
+    """A labelled rear or birth value may wrap onto following lines."""
     if not WRAP_GAP.fullmatch(text, group[-1][1], nxt):
         return False
-    have = sum(len(p[2]) for p in group)
-    if have >= 7 or have + len(number) != 7:
-        return False
     line = LINE_BREAK.split(text[max(start, group[0][0]-PAIR_CHARS):group[0][0]])[-1]
-    return bool(REAR_ID_POSITION.search(line))
+    have = sum(len(p[2]) for p in group)
+    if REAR_ID_POSITION.search(line):
+        return have < 7 and have + len(number) <= 7
+    # Only a six-digit birth date is rebuilt; a complete one never absorbs
+    # a following line.
+    return bool(BIRTH_FIELD.search(line)) and have < 6 and have + len(number) <= 6
 
 
 def _number_groups(text, start, end, *, pair_scan=False):
@@ -563,30 +565,35 @@ def _shape_pairs(scan):
     # pair: pair a lone 7-digit back with the nearest eligible front.
     paired = {c[:2] for left,right,front,back in adjacent for c in (front,back)}
     claimed.update(paired)
-    for i,back in enumerate(candidates):
-        if len(back[2]) != 7 or back[:2] in paired:
-            continue
-        blocked = set()
-        for j in sorted((j for j in range(len(candidates)) if abs(j-i) > 1),
-                        key=lambda j: abs(j-i)):
-            if (j > i) in blocked:
+    # Repeat: a rear found later can free an earlier rear's path.
+    changed = True
+    while changed:
+        changed = False
+        for i,back in enumerate(candidates):
+            if len(back[2]) != 7 or back[:2] in paired or back[:2] in claimed:
                 continue
-            front = candidates[j]
-            lo,hi = sorted((i,j))
-            if any(intervening_seven_digit(c) for c in candidates[lo+1:hi]):
-                # Another 7-digit value is closer on this side; don't skip
-                # over it, but keep looking on the other side.
-                blocked.add(j > i)
-                continue
-            if not LINE_BREAK.search(scan[min(front[1],back[1]):max(front[0],back[0])]):
-                continue
-            if (len(front[2]) in (6,8) and extended_positions(front,back,True)
-                    and eligible(front,back)):
-                left,right = sorted((front,back),key=lambda c:c[0])
-                force_mask.add((front[:2], back[:2]))
-                claimed.add(back[:2])
-                adjacent.append((left,right,front,back))
-                break
+            blocked = set()
+            for j in sorted((j for j in range(len(candidates)) if abs(j-i) > 1),
+                            key=lambda j: abs(j-i)):
+                if (j > i) in blocked:
+                    continue
+                front = candidates[j]
+                lo,hi = sorted((i,j))
+                if any(intervening_seven_digit(c) for c in candidates[lo+1:hi]):
+                    # Another 7-digit value is closer on this side; don't skip
+                    # over it, but keep looking on the other side.
+                    blocked.add(j > i)
+                    continue
+                if not LINE_BREAK.search(scan[min(front[1],back[1]):max(front[0],back[0])]):
+                    continue
+                if (len(front[2]) in (6,8) and extended_positions(front,back,True)
+                        and eligible(front,back)):
+                    left,right = sorted((front,back),key=lambda c:c[0])
+                    force_mask.add((front[:2], back[:2]))
+                    claimed.add(back[:2])
+                    adjacent.append((left,right,front,back))
+                    changed = True
+                    break
     forward_members = {c[:2] for left,right,front,_ in adjacent if front is left
                        and (not LINE_BREAK.search(scan[left[1]:right[0]])
                             or reviewable(left,right))

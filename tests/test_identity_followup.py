@@ -13,7 +13,8 @@ from identity_residual_review import UnresolvedIdentity
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes, restore_workbook
 from openpyxl import Workbook, load_workbook
 from evaluation.ci.identity_layout_cases import (
-    multi_record_and_wrapped_layouts, ordinary_layouts, protected_layouts,
+    indexed_multi_line_layouts, multi_record_and_wrapped_layouts, ordinary_layouts,
+    protected_layouts,
 )
 
 DEST = "selected-ai:synthetic-capture"
@@ -126,7 +127,9 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertEqual(len(layouts), 150)
         additional = list(multi_record_and_wrapped_layouts())
         self.assertEqual(len(additional), 54)
-        for case, (kind, note, values) in enumerate(layouts + additional):
+        followup = list(indexed_multi_line_layouts())
+        self.assertEqual(len(followup), 27)
+        for case, (kind, note, values) in enumerate(layouts + additional + followup):
             with self.subTest(case=case, kind=kind):
                 raw = note.encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)
@@ -284,5 +287,6 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertEqual(restore_workbook(masked, mapping), raw)
 
     def test_explicit_uncovered_fragment_still_holds(self):
-        with self.assertRaises(UnresolvedIdentity):
-            make_mask("SSN 뒷자리 2452087".encode(), ".txt", None)
+        for note in ("SSN 뒷자리 2452087", "주민번호 730117-\n2850916"):
+            with self.subTest(note=note), self.assertRaises(UnresolvedIdentity):
+                make_mask(note.encode(), ".txt", None, prompt=True)

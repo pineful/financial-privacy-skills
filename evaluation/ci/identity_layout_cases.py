@@ -33,6 +33,8 @@ def ordinary_layouts():
     yield "청구금액 500,000원 / 잔금 1,234,567원", "1,234,567원", True
     yield "메모 뒷자리 5850\n916 (이어서)", "5850\n916", True
     yield "업무 메모 뒤 3자리 456\n7890123", "456\n7890123", True
+    yield "생일 쿠폰 1234\n56장 발급", "1234\n56장", True
+    yield "뒷자리 확인\n1\n2\n3 단계 진행", "1\n2\n3 단계 진행", True
 
 
 def multi_record_and_wrapped_layouts():
@@ -59,3 +61,44 @@ def multi_record_and_wrapped_layouts():
         yield "wrapped_rear", separator.join(
             (f"생년월일 {birth}", f"{label} {a}", f"  {b} (이어서)")
         ), (birth, a + separator + "  " + b)
+
+
+
+def indexed_multi_line_layouts():
+    """Frozen fragmented and reversed synthetic fields from the v33 review."""
+    records = (("상담 A", "910908", "1735922"), ("상담 B", "511219", "5778778"),
+               ("상담 C", "780214", "1985476"))
+    gap = ("입금 1,345,000원", "입금 1,345,000원", "승인 3456791", "상담 메모")
+    for separator in ("\n", "\r\n", "\r"):
+        # Keep this long three-person case independent of the shorter K+L cases.
+        yield "long_group_opposite_side", separator.join(
+            [f"{label} 생년월일 {birth}" for label, birth, _ in records]
+            + list(gap) + [f"{label} 뒷자리 {rear}" for label, _, rear in records]
+        ), tuple(value for _, birth, rear in records for value in (birth, rear))
+
+        for selected in (records[:2], records):
+            yield "rear_fields_first", separator.join(
+                [f"{label} 뒷자리 {rear}" for label, _, rear in selected]
+                + ["재통화 예정", "출금 2,345,678원", "승인 3456791"]
+                + [f"{label} 생년월일 {birth}" for label, birth, _ in selected]
+            ), tuple(value for _, birth, rear in selected for value in (birth, rear))
+
+        birth = "740310"
+        for parts in (("1", "2", "54882"), ("125", "4", "882"),
+                      ("12", "54", "8", "82")):
+            value = separator.join(parts)
+            yield "several_rear_fragments", separator.join(
+                (f"생년월일 {birth}", f"뒷자리 {value} (끝)")
+            ), (birth, value)
+
+        rear = "5977261"
+        for left, right in (("76", "0919"), ("7609", "19")):
+            value = separator.join((left, right))
+            yield "split_birth_field", separator.join(
+                (f"생년월일 {value}", "입금 1,200,000원", "승인 3456789", f"뒷자리 {rear}")
+            ), (value, rear)
+
+        yield "complete_birth_before_numbered_line", separator.join(
+            ("출생일 76.09.13", "1) 서류 확인", "입금 1,200,000원",
+             "승인 3456791", "상담 메모", "끝 7자리,1-356780")
+        ), ("76.09.13", "1-356780")
