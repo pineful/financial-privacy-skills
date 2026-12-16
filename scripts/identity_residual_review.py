@@ -128,7 +128,9 @@ def _logical(raw):
 
 WRAP_GAP = re.compile(r'[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*')
 # A labelled rear may also carry a line-end hyphen where it wraps.
-REAR_WRAP_GAP = re.compile(r'[^\S\r\n]*[-‐‑–—]?[^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*')
+# The hyphen may end the first line or start the next one, but only one.
+REAR_WRAP_GAP = re.compile(r'[^\S\r\n]*(?:[-‐‑–—][^\S\r\n]*(?:\r\n|\r|\n)[^\S\r\n]*'
+                           r'|(?:\r\n|\r|\n)[^\S\r\n]*(?:[-‐‑–—][^\S\r\n]*)?)')
 
 
 def _wrapped_rear(text, start, group, nxt, number):
@@ -335,6 +337,7 @@ POSITION_PAIR_LINES = 12
 # between them, e.g. a list of birth dates followed by a list of rears.
 LABELLED_PAIR_LINES = 24
 ROSTER_VALUE = re.compile(r'\d')
+ROSTER_PAIR_CHARS = PAIR_CHARS * 4
 PAIR_SECTIONS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s|---+\s)')
 PAIR_HEADINGS = re.compile(r'(?m)^[^\S\r\n]*(?:#{1,6}\s|={3,}\s)')
 STRONG_POSITION_START = re.compile(rf'{FRONT_POSITION}{POSITION_DECORATION}$')
@@ -507,12 +510,16 @@ def _shape_pairs(scan):
                          or positions(front,back))):
                 return False
         left,right=sorted((front,back),key=lambda c:c[0])
-        if right[0]-left[1] > PAIR_CHARS:
+        span = right[0] - left[1]
+        if span > ROSTER_PAIR_CHARS:
             return False
         gap=scan[left[1]:right[0]]
         extended = extended_positions(front,back)
-        limit = (LABELLED_PAIR_LINES if extended and labelled_rear(front, back)
-                 and roster_chain(gap)
+        roster = extended and labelled_rear(front, back) and roster_chain(gap)
+        # A roster's long lines stretch characters as well as lines.
+        if span > PAIR_CHARS and not roster:
+            return False
+        limit = (LABELLED_PAIR_LINES if roster
                  else POSITION_PAIR_LINES if extended else PAIR_LINES)
         if len(LINE_BREAK.findall(gap)) > limit:
             return False

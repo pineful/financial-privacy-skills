@@ -168,6 +168,20 @@ LABELED_PERSON=re.compile(
 NON_NAME_FIELD_VALUE={'미정','없음','미기재','비공개','미입력','확인필요'}
 DOB_SHORT=re.compile(r'(?<!\d)(\d{6}|\d{8})(?!\d)')
 DOB_HINT=re.compile(r'생년월일|출생(?:일|일자)?|생일|태어[난났]|DOB|date of birth',re.I)
+DOB_HEADER=re.compile(r'[ \t]*(?:생년월일|출생(?:일|일자)?|생일|DOB|date of birth)[ \t]*:?[ \t]*',re.I)
+DOB_CELL=re.compile(r'[ \t]*\d{6}(?:\d{2})?[ \t]*')
+
+def dob_columns(text):
+    # A column of bare dates under a header line holding only a birth label
+    # belongs to that label however long the column is. One linear pass.
+    spans=[];header=False
+    for line in re.finditer(r'[^\r\n]*(?:\r\n|\r|\n|$)',text):
+        if not line.group():break
+        body=re.sub(r'(?:\r\n|\r|\n)$','',line.group())
+        if DOB_HEADER.fullmatch(body):header=True;continue
+        if header and DOB_CELL.fullmatch(body):spans.append((line.start(),line.start()+len(body)));continue
+        header=False
+    return spans
 MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
 # Candidate-only rules. Do not validate an identity or infer a bank from punctuation.
 GROUPED_ID = re.compile(r'(?<![0-9])[0-9]{2,6}(?:[ \t]*'+DASH+r'[ \t]*[0-9]{2,8}){2,4}(?![0-9]|[ \t]*'+DASH+r'[ \t]*[0-9])')
@@ -426,8 +440,12 @@ def local_candidates(text, *, mask_amounts=False):
         if DOB_HINT.search(nearby) or re.match(r'[ \t]*생(?![가-힣])',text[m.end():]):add(m,'BIRTH_DATE')
         elif any(k.startswith('PERSON_') and 0<=m.start()-b<=16 and not re.search(r'[\n.!?]',text[b:m.start()]) for a,b,k in hits):
             add(m,'DATE_CANDIDATE')
+    columns=dob_columns(text);column_starts=[a for a,_ in columns]
+    def in_column(m):
+        i=bisect_right(column_starts,m.start())-1
+        return i>=0 and m.end()<=columns[i][1]
     for m in DOB_SHORT.finditer(text):
-        if not DOB_HINT.search(text[max(0,m.start()-24):m.start()]):continue
+        if not (DOB_HINT.search(text[max(0,m.start()-24):m.start()]) or in_column(m)):continue
         if date_shape(m[0]):add(m,'BIRTH_DATE')
     return sorted(set(hits))
 

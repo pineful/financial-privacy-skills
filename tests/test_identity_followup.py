@@ -13,7 +13,8 @@ from identity_residual_review import UnresolvedIdentity
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes, restore_workbook
 from openpyxl import Workbook, load_workbook
 from evaluation.ci.identity_layout_cases import (
-    hyphenated_and_roster_layouts, indexed_multi_line_layouts, long_business_controls,
+    column_business_controls, hyphenated_and_roster_layouts, indexed_multi_line_layouts,
+    leading_hyphen_and_column_layouts, long_business_controls,
     multi_record_and_wrapped_layouts, ordinary_layouts,
     protected_layouts,
 )
@@ -132,7 +133,10 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertEqual(len(followup), 27)
         new_layouts = list(hyphenated_and_roster_layouts())
         self.assertEqual(len(new_layouts), 42)
-        for case, (kind, note, values) in enumerate(layouts + additional + followup + new_layouts):
+        column_layouts = list(leading_hyphen_and_column_layouts())
+        self.assertEqual(len(column_layouts), 45)
+        cases = layouts + additional + followup + new_layouts + column_layouts
+        for case, (kind, note, values) in enumerate(cases):
             with self.subTest(case=case, kind=kind):
                 raw = note.encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)
@@ -157,7 +161,7 @@ class IdentityFollowupTest(unittest.TestCase):
                 self.assertEqual(received, [payload])
 
     def test_frozen_ordinary_controls_preserve_masking_policy(self):
-        for case, (note, value, retained) in enumerate((*ordinary_layouts(), *long_business_controls())):
+        for case, (note, value, retained) in enumerate((*ordinary_layouts(), *long_business_controls(), *column_business_controls())):
             with self.subTest(case=case):
                 raw = f"Email: test@example.invalid\n{note}".encode()
                 masked, mapping = make_mask(raw, ".txt", None, prompt=True)
@@ -294,3 +298,24 @@ class IdentityFollowupTest(unittest.TestCase):
             for prompt in (False, True):
                 with self.subTest(note=note, prompt=prompt), self.assertRaises(UnresolvedIdentity):
                     make_mask(note.encode(), ".txt", None, prompt=prompt)
+
+    def test_html_pasted_identity_row_never_reaches_receiver_raw(self):
+        # This simple row can be masked safely; do not force an unnecessary
+        # hold. More complex unsupported HTML may still stop locally.
+        birth, rear = "740310", "1572863"
+        raw = (f"<table><tr><td>합성 행</td><td>{birth}</td>"
+               f"<td>{rear}</td></tr></table>").encode()
+        try:
+            masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+        except UnresolvedIdentity:
+            return
+        for value in (birth, rear):
+            self.assertNotIn(value.encode(), masked)
+        self.assertEqual(restore_bytes(masked, mapping), raw)
+        payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                              "books": []}, ensure_ascii=False).encode()
+        digest = hashlib.sha256(payload).hexdigest()
+        received = []
+        dispatch(Handoff(payload, digest), digest, DEST, received.append,
+                 full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(received, [payload])

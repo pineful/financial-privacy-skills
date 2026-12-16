@@ -143,3 +143,47 @@ def long_business_controls():
             yield note, value, True
         yield separator.join(("메모 뒷자리 2510-", "985 전달")), (
             "2510-" + separator + "985"), True
+
+
+def leading_hyphen_and_column_layouts():
+    """Freeze independent synthetic coverage for wraps, long rows and dates."""
+    separators = ("\n", "\r\n", "\r")
+    for dash, width, separator in product(("-", "‐", "‑", "–", "—"), (2, 5), separators):
+        birth, rear = "760919", "2351224"
+        wrapped = rear[:width] + separator + "  " + dash + rear[width:]
+        yield "leading_hyphen", separator.join(
+            (f"생년월일 {birth}", "상담 확인", f"뒷자리 {wrapped} (이어서)")
+        ), (birth, wrapped)
+
+    dates = ("670114", "780216", "690408", "810619", "720325", "830726", "740827")
+    rears = ("2123048", "1452093", "2593074", "1342075", "2715026", "1826057", "2637081")
+    for count, separator in product((6, 7), separators):
+        rows = [f"생년월일 {x}   (상담 기록은 검토 담당자가 내부에서 다시 대조할 예정입니다)"
+                for x in dates[:count]]
+        rows += [f"뒷자리 {x}   (서류 원본은 창구에서만 별도로 점검하여 보관할 예정입니다)"
+                 for x in rears[:count]]
+        yield "long_roster_rows", separator.join(rows), dates[:count] + rears[:count]
+
+    expanded = tuple("19" + x for x in dates)
+    for (header, values, rear), separator in product(
+        (("생년월일", dates, ()), ("생년월일:", expanded, ()),
+         ("DOB :", dates, ("뒷자리", "2123048"))), separators
+    ):
+        yield "birth_column_header", separator.join((header,) + values + rear), (
+            values + rear[1:]
+        )
+
+
+def column_business_controls():
+    """A birth header applies only to its consecutive bare numeric rows."""
+    dates = ("760919", "710101", "740306", "730209", "650625")
+    for separator in ("\n", "\r\n", "\r"):
+        for header in ("가입일", "생년월일 확인 건수"):
+            yield separator.join((header, *dates)), dates[-1], True
+        for stop in ("", "업무 기록 구분"):
+            note = separator.join(("생년월일:", *dates[:4], stop, "업무 메모 확인", dates[-1]))
+            yield note, dates[-1], True
+        yield separator.join(("잔액 2510", "-985원 차감")), (
+            "2510" + separator + "-985원"), True
+        yield separator.join(("업무 메모 뒷자리 2510", "-985 전달")), (
+            "2510" + separator + "-985"), True
