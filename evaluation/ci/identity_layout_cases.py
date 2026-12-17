@@ -285,3 +285,47 @@ def structured_birth_business_controls():
         ("생년월일\n670114\n780216\n690408\n업무 42\n* 730915", "730915"),
     ):
         yield note, value, True
+
+
+def shared_birth_parser_layouts():
+    """Cross DOB-only versus paired columns and native line endings."""
+    dates = ("670114", "780216", "690408", "810619", "720325", "830726")
+    rears = ("2123048", "1452093", "2593074", "1342075", "2715026", "1826057")
+    markers = ("① ", "(2) ", "[3] ", "● ", "#5 ", "가. ")
+    formatted = ("67년01월14일생", "1978. 2. 16.", "1969 04 08",
+                 "1981. 6. 19.", "1972 03 25", "1983. 7. 26.")
+    decorated = tuple(date + "-1******" for date in dates)
+    layouts = (
+        ("extended_markers", ("생년월일", *(m + d for m, d in zip(markers, dates))), dates,
+         ("뒷자리", *(m + r for m, r in zip(markers, rears)))),
+        ("role_header", ("계약자/피보험자 생년월일", *dates), dates, ()),
+        ("inline_header", ("생년월일: " + dates[0], *dates[1:]), dates, ()),
+        ("unicode_space", ("생년월일", *(("\u00a0" if i % 2 else "\u3000") + d
+                                       for i, d in enumerate(dates))), dates, ()),
+        ("formatted_dates", ("생년월일", *formatted), formatted, ()),
+        ("redacted_gender_suffix", ("생년월일", *decorated), decorated, ()),
+        ("two_dates_per_line", ("생년월일", *(a + ", " + b
+                                             for a, b in zip(dates[::2], dates[1::2]))), dates, ()),
+        ("markdown_pipe", ("| 호칭 | 생년월일 |", "| --- | --- |",
+                           *(f"| 표본 | {d} |" for d in dates)), dates, ()),
+        ("english_header", ("D.O.B.", *dates), dates, ()),
+    )
+    for eol, (kind, rows, values, rear_rows), paired in product(
+        ("\n", "\r\n", "\r"), layouts, (False, True)
+    ):
+        extras = (rear_rows or ("뒷자리", *rears)) if paired else ()
+        yield (kind + ("_paired" if paired else "_dob_only"),
+               eol.join(rows + extras), values + (rears if paired else ()))
+
+
+def shared_birth_parser_business_controls():
+    """Use valid dates so a broader match cannot silently pass controls."""
+    for eol in ("\n", "\r\n", "\r"):
+        for rows, value in (
+            (("생년월일", "670114", "780216", "690408", "", "", "• 730915"), "730915"),
+            (("생년월일", "670114", "780216", "690408", "251128 접수 3건"), "251128"),
+            (("생년월일 안내 문자 발송일", "251128", "251129", "251130", "251201", "251202"), "251202"),
+            (("고객 생년월일 변경 신청일", "1) 251128", "2) 251129", "3) 251130", "4) 251201", "5) 251202"), "251202"),
+            (("앞자리", "670114", "780216", "690408", "810619"), "810619"),
+        ):
+            yield eol.join(rows), value, True

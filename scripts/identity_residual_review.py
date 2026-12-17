@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
+from birth_column import LIST_MARKER, MARKER_ONLY, birth_cells
 from identity_date import birth_shape_for_new_inference, date_shape, LONG_FORM
 from outbound_guard import identity_shape_groups
 
@@ -147,32 +148,44 @@ def _wrapped_rear(text, start, group, nxt, number):
     return bool(BIRTH_FIELD.search(line)) and have < 6 and have + len(number) <= 6
 
 
-LIST_MARKER_TAIL = re.compile(r'[.)]?[^\S\r\n]+(?=[\d*xX●•])')
-
-
 def _span(a, b):
     left, right = sorted((a, b), key=lambda c: c[0])
     return right[0] - left[1]
 
 
 def _list_marker(text, m):
-    """A bullet or item number opening a line ("• 760919", "1) 2123048") is
-    list layout, not part of the value after it."""
-    if not (m[0] in ('•', '*') or (m[0].isdecimal() and len(m[0]) <= 2)):
-        return False
-    tail = LIST_MARKER_TAIL.match(text, m.end())
-    if not tail or (m[0].isdecimal() and text[m.end()] not in '.)'):
-        return False
-    i = m.start()
-    while i > 0 and text[i-1] in ' \t':
-        i -= 1
-    return i == 0 or text[i-1] in '\r\n'
+    """A list mark opening a line ("• 760919", "(1) 2123048", "① 760919") is
+    layout, not part of the value after it. Shared with the birth column."""
+    start = max(text.rfind('\n', 0, m.start()), text.rfind('\r', 0, m.start())) + 1
+    mark = LIST_MARKER.match(text, start)
+    return bool(mark) and m.end() <= mark.end()
 
 
 def _number_groups(text, start, end, *, pair_scan=False):
     """Collect normalized numeric units, but retain exact raw coordinates."""
     group = []
+    # A date the birth column recognises is one birth value, whatever its
+    # presentation ("76년05월24일생", "1976. 5. 24.", "1976 05 24").
+    cells = birth_cells(text)
+    lo = bisect_right(cells, (start,)) if cells else 0
+    columns = []
+    for c in cells[lo:]:
+        if c[0] >= end:
+            break
+        if c[1] <= end:
+            columns.append(c)
+    k, emitted = 0, None
     for m in (PAIR_CHUNK if pair_scan else CHUNK).finditer(text,start,end):
+        while k < len(columns) and columns[k][1] <= m.start():
+            k += 1
+        if k < len(columns) and m.start() < columns[k][1] and m.end() > columns[k][0]:
+            if emitted != k:
+                if group:
+                    yield group
+                    group = []
+                yield [columns[k]]
+                emitted = k
+            continue
         if _list_marker(text, m):
             continue
         if m.lastgroup == 'rear_glued':
@@ -460,6 +473,8 @@ def _shape_pairs(scan):
             prefix = scan[max(cursor,a-PAIR_CHARS):a]
             # Remove preceding narrative before assigning a field owner.
             prefix = LINE_BREAK.split(prefix)[-1]
+            if MARKER_ONLY.fullmatch(prefix):
+                prefix = ''  # a list mark owns nothing
             owner = _ownership(prefix,number,scan,b)
             same = bool(candidates and candidates[-1][4][0] == 'other'
                         and owner[0] is None and STRONG_POSITION_END.search(prefix)
@@ -719,12 +734,18 @@ class IdentityFindings:
     reviewable: tuple
 
 
+CIRCLED_MARK = re.compile(r'(?:^|(?<=[\r\n]))[ \t\u00a0\u3000]*([\u2460-\u2473])[ \t\u00a0\u3000]+(?=\d)')
+
+
 def identity_findings(text):
     """Separate explicit hold evidence, shape-only spans, and local review eligibility."""
     scan = text.translate(WIDTH)
     # Only one-codepoint representation, preserving source coordinates.
+    # A circled number opening a list line ("① 760919") stays a list mark.
+    marks = {m.start(1) for m in CIRCLED_MARK.finditer(scan)}
     scan = ''.join(str(unicodedata.digit(c)) if unicodedata.category(c)=='No'
-                   and unicodedata.digit(c,None) is not None else c for c in scan)
+                   and unicodedata.digit(c,None) is not None and i not in marks else c
+                   for i, c in enumerate(scan))
     scan = MARKDOWN_NUMBER.sub(lambda m: " " * len(m["mark"]) + m["digits"]
                                + " " * len(m["mark"]), scan)
     explicit=set(_labelled_fragments(scan))

@@ -19,6 +19,7 @@ from evaluation.ci.identity_layout_cases import (
     multi_record_and_wrapped_layouts, ordinary_layouts,
     protected_layouts, spaced_and_formatted_birth_columns, spaced_column_business_controls,
     structured_birth_business_controls, structured_birth_column_layouts,
+    shared_birth_parser_business_controls, shared_birth_parser_layouts,
 )
 
 DEST = "selected-ai:synthetic-capture"
@@ -141,8 +142,10 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertEqual(len(spaced_columns), 24)
         structured_columns = list(structured_birth_column_layouts())
         self.assertEqual(len(structured_columns), 186)
+        shared_columns = list(shared_birth_parser_layouts())
+        self.assertEqual(len(shared_columns), 54)
         cases = (layouts + additional + followup + new_layouts + column_layouts
-                 + spaced_columns + structured_columns)
+                 + spaced_columns + structured_columns + shared_columns)
         for case, (kind, note, values) in enumerate(cases):
             with self.subTest(case=case, kind=kind):
                 raw = note.encode()
@@ -169,7 +172,8 @@ class IdentityFollowupTest(unittest.TestCase):
 
     def test_frozen_ordinary_controls_preserve_masking_policy(self):
         controls = (*ordinary_layouts(), *long_business_controls(), *column_business_controls(),
-                    *spaced_column_business_controls(), *structured_birth_business_controls())
+                    *spaced_column_business_controls(), *structured_birth_business_controls(),
+                    *shared_birth_parser_business_controls())
         for case, (note, value, retained) in enumerate(controls):
             with self.subTest(case=case):
                 raw = f"Email: test@example.invalid\n{note}".encode()
