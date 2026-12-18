@@ -139,8 +139,24 @@ def _header_column(body):
             continue
         for i, (_, part) in enumerate(row):
             if DOB_HEADER.fullmatch(part):
-                return delim, i
+                return delim, i, len(row)
     return None
+
+
+def _column_cells(row, table, width, at):
+    """Return (aligned dates, protected dates) using exact source spans.
+
+    Extra delimiters may belong to any field, even when there is only one
+    plausible date or the cell at the header offset contains text. Neither
+    condition proves the column. Every possible birth position is protected
+    until the source row has its actual delimiters restored.
+    """
+    extra = len(row) - width
+    if extra <= 0:
+        aligned = _cells(row[table][1], at + row[table][0]) if len(row) > table else []
+        return aligned, []
+    return [], [span for a, part in row[table:table + extra + 1]
+                for span in _cells(part, at + a)]
 
 
 def birth_cells(text):
@@ -148,7 +164,11 @@ def birth_cells(text):
 
     Do not cache source text across calls: it may contain unmasked private data.
     """
-    spans = []
+    return birth_scan(text)[0]
+
+
+def birth_scan(text):
+    spans, review = [], []
     header = False
     run = 0
     allowed = 1
@@ -157,6 +177,7 @@ def birth_cells(text):
     table = None
     delim = '|'
     gap = 0
+    width = 0
     for line in re.finditer(r'[^\r\n]*(?:\r\n|\r|\n|$)', text):
         if not line.group():
             break
@@ -173,17 +194,18 @@ def birth_cells(text):
             if row is not None and (delim == '|' or len(row) > 1):
                 if delim == '|' and TABLE_RULE.fullmatch(body):
                     continue
-                found = _cells(row[table][1], at + row[table][0]) if len(row) > table else []
-                if not (gap and not found):
+                found, unclear = _column_cells(row, table, width, at)
+                if not (gap and not found and not unclear):
                     gap = 0
                     spans.extend(found)
+                    review.extend(unclear)
                     continue
                 # After an empty line, a row without a date in the column
                 # starts something else, such as the next table's header.
             table = None
         found_header = _header_column(body)
         if found_header:
-            delim, table = found_header
+            delim, table, width = found_header
             gap = 0
             header, run, allowed, cells, bare = True, 0, 1, 0, False
             continue
@@ -211,7 +233,7 @@ def birth_cells(text):
             spans.extend(found)
             continue
         header = False
-    return tuple(spans)
+    return tuple(spans), tuple(review)
 
 
 def dob_columns(text):

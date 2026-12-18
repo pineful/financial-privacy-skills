@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
-from birth_column import LIST_MARKER, MARKER_ONLY, birth_cells
+from birth_column import LIST_MARKER, MARKER_ONLY, birth_cells, birth_scan
 from identity_date import birth_shape_for_new_inference, date_shape, LONG_FORM
 from outbound_guard import identity_shape_groups
 
@@ -329,9 +329,10 @@ def _records(text):
         yield m.end(), end
 
 
-def _labelled_fragments(scan):
+def _labelled_fragments(scan, *, cells=None):
     """Yield original numeric chunks, not arbitrary text between them."""
-    cells = birth_cells(scan)
+    if cells is None:
+        cells = birth_cells(scan)
     for start,end in _records(scan):
         cursor = start
         candidates = []
@@ -453,7 +454,7 @@ LOOSE_BACK = re.compile(rf'(?<![가-힣A-Za-z]){BACK_WORD}')
 OTHER_WIDTH = re.compile(rf'{BACK_WORD}{H}*(?![7７])[0-9０-９]+{H}*(?:자리|번호|(?ai:digits?))')
 
 
-def _shape_pairs(scan):
+def _shape_pairs(scan, *, cells=None):
     def context(left,right):
         start=max(0,left[0]-PAIR_CHARS)
         # Also read qualifiers after the value on the same physical line.
@@ -467,7 +468,8 @@ def _shape_pairs(scan):
     cursor = 0
     # Scan each region separately so no synthetic candidate can straddle a phone.
     phones = tuple(PAIR_PHONE.finditer(scan))
-    cells = birth_cells(scan)
+    if cells is None:
+        cells = birth_cells(scan)
     regions = zip((0, *(m.end() for m in phones)), (*(m.start() for m in phones), len(scan)))
     for group in (group for lo, hi in regions
                   for group in _number_groups(scan, lo, hi, pair_scan=True, cells=cells)):
@@ -754,15 +756,22 @@ def identity_findings(text):
                    for i, c in enumerate(scan))
     scan = MARKDOWN_NUMBER.sub(lambda m: " " * len(m["mark"]) + m["digits"]
                                + " " * len(m["mark"]), scan)
-    explicit=set(_labelled_fragments(scan))
+    aligned, protected = birth_scan(scan)
+    # An uncertain column may still provide the front of an ID pair. Keep
+    # that detection evidence without treating any candidate as confirmed.
+    cells = tuple(sorted(aligned + protected)) if protected else aligned
+    explicit=set(_labelled_fragments(scan, cells=cells))
     shaped_groups=[]
     optional=[]
-    for spans, reviewable, explicit_pair in _shape_pairs(scan):
+    for spans, reviewable, explicit_pair in _shape_pairs(scan, cells=cells):
         if reviewable and not explicit_pair:
             optional.append(spans)
         else:
             shaped_groups.append(spans)
-    shaped = {part for group in shaped_groups for part in group}
+    # Mandatory mask, not an explicit hold and not an approval candidate.
+    # The same policy blocks unmasked spans in final dispatch.
+    shaped = {(a,b) for a,b,_ in protected}
+    shaped.update(part for group in shaped_groups for part in group)
     return IdentityFindings(frozenset(explicit), frozenset(shaped), tuple(dict.fromkeys(optional)))
 
 

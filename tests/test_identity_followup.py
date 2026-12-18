@@ -130,6 +130,11 @@ class IdentityFollowupTest(unittest.TestCase):
             ('메모,생년월일', '서울 "VIP" 상담,670114', '재방문,780216', '방문,690408'),
             ('메모,생년월일', '접수,670114', '', '재방문,780216', '방문,690408'),
             ('메모\t생년월일', '접수\t670114', '', '재방문\t780216', '방문\t690408'),
+            # Every memo holds an unquoted comma or tab: the header position
+            # holds text and the right edge holds the only date.
+            ('메모,생년월일', '서울, 상담,670114', '강남, 재방문,780216', '서초, 방문,690408'),
+            ('성명\t메모\t생년월일', '가\t서울\t상담\t670114', '나\t강남\t재방문\t780216',
+             '다\t서초\t방문\t690408'),
         )
         for rows in cases:
             for eol in ('\n', '\r\n', '\r'):
@@ -152,6 +157,127 @@ class IdentityFollowupTest(unittest.TestCase):
                 self.assertNotIn(b"670114", visible)
                 self.assertIn(b"251128", visible)
                 self.assertIn(b"251129", visible)
+                self.assertEqual(restore_bytes(masked, mapping), raw)
+
+    def test_extra_memo_comma_does_not_turn_business_dates_into_birth_dates(self):
+        raw = '메모,접수일\n서울, 상담,251128\n강남, 재방문,251129\n메일: test@example.invalid'.encode()
+        masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+        visible = TOKEN_BYTES.sub(b" ", masked)
+        self.assertIn(b"251128", visible)
+        self.assertIn(b"251129", visible)
+        self.assertNotIn(b"test@example.invalid", visible)
+        self.assertEqual(restore_bytes(masked, mapping), raw)
+
+    def test_unaligned_birth_table_candidates_cannot_be_kept_or_dispatched(self):
+        first = '서울 강남 지점 첫 방문 상담 완료 후 재방문 예정'
+        cases = [
+            (('성명,생년월일,접수일,메모', f'가,670114,251127,{first}',
+              f'나,{missing},251128,서울, 상담'), ('251128',))
+            for missing in ('', '미기재', '없음', '-', '—', '미확인')
+        ] + [
+            (('메모,생년월일', f'{first},670114', '서울, 251128 상담,780216'),
+             ('251128', '780216')),
+            (('메모,생년월일', f'{first},670114', '서울,,780216'),
+             ('780216',)),
+            (('메모,생년월일', f'{first},670114', '서울, 상담,780216'),
+             ('780216',)),
+            (('메모,생년월일,비고', f'{first},670114,없음', '서울, 상담,780216,급함, 재연락'),
+             ('780216',)),
+            (('메모\t생년월일\t비고', f'{first}\t670114\t없음',
+              '서울\t상담\t780216\t급함\t재연락'), ('780216',)),
+        ]
+
+        def stage(prompt):
+            payload = json.dumps({'destination': DEST, 'prompt': prompt, 'books': []},
+                                 ensure_ascii=False).encode()
+            return Handoff(payload, hashlib.sha256(payload).hexdigest())
+
+        for rows, values in cases:
+            for eol in ('\n', '\r\n', '\r'):
+                with self.subTest(rows=rows, eol=repr(eol)):
+                    raw = eol.join(rows).encode()
+                    masked, mapping = make_mask(raw, '.txt', None, prompt=True)
+                    safe = TOKEN_BYTES.sub(b' ', masked)
+                    for value in values + ('670114',):
+                        self.assertNotIn(value.encode(), safe)
+                    self.assertEqual(restore_bytes(masked, mapping), raw)
+                    preview = IdentityPairReview(raw, {}, None, None, preview=True)
+                    plan = make_mask(raw, '.txt', None, prompt=True, identity_review=preview)
+                    self.assertEqual(plan['locations'], [])
+                    offsets = {(p['line'], p['column'], p['length']) for p in plan['cannot_keep']}
+                    for value in values:
+                        self.assertIn((3, rows[-1].index(value)+1, len(value)), offsets)
+                    keep = IdentityPairReview(raw, {}, None, None, approval=plan['review_digest'],
+                                              business=('1',))
+                    with self.assertRaisesRegex(ValueError, 'invalid identity pair review'):
+                        make_mask(raw, '.txt', None, prompt=True, identity_review=keep)
+
+                    # Directly exercise the final boundary with synthetic
+                    # staged bytes, never contacting a service. Masking the
+                    # other candidate must not make a remaining one eligible.
+                    for value in values:
+                        candidate = rows[-1]
+                        for other in values:
+                            if other != value:
+                                candidate = candidate.replace(other, '가림')
+                        handoff = stage(eol.join((rows[0], candidate)))
+                        received = []
+                        with self.assertRaises(ValueError):
+                            dispatch(handoff, handoff.approval_digest, DEST, received.append,
+                                     full_input_byte_limit=MAX_BYTES,
+                                     reviewed_identity=review_identity_spans(handoff))
+                        self.assertEqual(received, [])
+                    handoff = stage(masked.decode())
+                    dispatch(handoff, handoff.approval_digest, DEST, received.append,
+                             full_input_byte_limit=MAX_BYTES)
+                    self.assertEqual(received, [handoff.outbound])
+
+    def test_verified_csv_boundaries_preserve_only_the_business_date_at_dispatch(self):
+        raw = ('성명,생년월일,접수일,메모\n'
+               '가,670114,251127,서울 강남 첫 방문 상담 완료 후 재방문 예정\n'
+               '나,미기재,251128,"서울, 상담"\n'
+               '다,780216,251129,"강남, 재방문"').encode()
+        masked, mapping = make_mask(raw, '.txt', None, prompt=True)
+        payload = json.dumps({'destination': DEST, 'prompt': masked.decode(), 'books': []},
+                             ensure_ascii=False).encode()
+        digest = hashlib.sha256(payload).hexdigest()
+        received = []
+        dispatch(Handoff(payload, digest), digest, DEST, received.append, full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(len(received), 1)
+        visible = TOKEN_TEXT.sub(' ', json.loads(received[0])['prompt'])
+        self.assertIn('251128', visible)
+        self.assertIn('251129', visible)
+        self.assertNotIn('670114', visible)
+        self.assertNotIn('780216', visible)
+        self.assertEqual(restore_bytes(masked, mapping), raw)
+
+    def test_quoted_csv_comma_needs_no_review(self):
+        # A quoted memo comma does not move the column, so nothing is unclear.
+        raw = ('메모,생년월일,접수일\n"서울, 251127 상담",670114,251128\n'
+               '"강남, 251127 재방문",780216,251129').encode()
+        masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+        visible = TOKEN_BYTES.sub(b" ", masked)
+        self.assertNotIn(b"780216", visible)
+        self.assertIn(b"251129", visible)
+        self.assertEqual(restore_bytes(masked, mapping), raw)
+        preview = IdentityPairReview(raw, {}, None, None, preview=True)
+        plan = make_mask(raw, ".txt", None, prompt=True, identity_review=preview)
+        self.assertEqual(plan["locations"], [])
+
+    def test_far_or_long_labels_do_not_make_business_date_lists_birth_columns(self):
+        cases = (
+            # More empty lines than column spacing allows end the column.
+            ('생년월일\n\n\n\n251128 접수\n251129 접수\n251130 접수\n251201 접수', b'251201'),
+            # A sentence ending in a birth word is not a column header.
+            ('이벤트 당첨 고객 안내 생일\n251128\n251129\n251130\n251201\n251202', b'251202'),
+        )
+        for note, value in cases:
+            with self.subTest(note=note):
+                raw = ('연락처 010-1234-5678\n' + note).encode()
+                masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                visible = TOKEN_BYTES.sub(b" ", masked)
+                self.assertIn(value, visible)
+                self.assertNotIn(b"010-1234-5678", visible)
                 self.assertEqual(restore_bytes(masked, mapping), raw)
 
     def test_shape_only_pairs_mask_and_restore_byte_exact(self):
