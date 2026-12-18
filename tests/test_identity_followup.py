@@ -4,12 +4,16 @@ import hashlib
 from io import BytesIO
 from pathlib import Path
 import subprocess
+import time
+from statistics import median
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ai_handoff import Handoff, MAX_BYTES, dispatch, review_identity_spans
 from identity_pair_review import IdentityPairReview
+import identity_residual_review as residual
 from identity_residual_review import UnresolvedIdentity
 from reversible_file import make_mask, make_xlsx_mask, restore_bytes, restore_workbook
 from openpyxl import Workbook, load_workbook
@@ -26,6 +30,86 @@ DEST = "selected-ai:synthetic-capture"
 
 
 class IdentityFollowupTest(unittest.TestCase):
+    def test_pasted_birth_columns_hide_values_before_mock_delivery(self):
+        cases = (
+            (('메모,생년월일', '접수,670114', '재방문,780216'), ('670114', '780216')),
+            (('"메모","생년월일"', '"서울, 상담","670114"', '"재방문, ""대기""","780216"'),
+             ('670114', '780216')),
+            (('메모\t생년월일', '접수\t670114', '재방문\t780216'), ('670114', '780216')),
+            (('생년월일', '67\u200b0114', '78\u200b0216'), ('67\u200b0114', '78\u200b0216')),
+            (('생년월일', '① 670114', '① 780216', '① 690408', '뒷자리',
+              '① 2123048', '① 1452093', '① 2593074'),
+             ('670114', '780216', '690408', '2123048', '1452093', '2593074')),
+        )
+        for rows, sensitive in cases:
+            for eol in ('\n', '\r\n', '\r'):
+                with self.subTest(rows=rows, eol=repr(eol)):
+                    raw = eol.join(rows).encode()
+                    masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                    self.assertEqual(restore_bytes(masked, mapping), raw)
+                    payload = json.dumps({"destination": DEST, "prompt": masked.decode(),
+                                          "books": []}, ensure_ascii=False).encode()
+                    digest = hashlib.sha256(payload).hexdigest()
+                    captured = []
+                    dispatch(Handoff(payload, digest), digest, DEST, captured.append,
+                             full_input_byte_limit=MAX_BYTES)
+                    self.assertEqual(captured, [payload])
+                    received = json.loads(captured[0])["prompt"]
+                    for value in sensitive:
+                        self.assertNotIn(value, received)
+
+    def test_birth_column_is_scanned_once_per_detector_pass(self):
+        # Count full-input scans instead of relying on CI runner clock speed.
+        for size in (1000, 2000):
+            table = "| 메모 | 생년월일 | 연락처 |\n| --- | --- | --- |\n" + (
+                "| 상담 | 670114 | 010-5555-0123 |\n" * size)
+            roster = "업무 확인 연락처 010-5555-0123\n" * size
+            for layout, shape in (("table", table), ("roster", roster)):
+                for detector in (residual._labelled_fragments, residual._shape_pairs):
+                    with self.subTest(detector=detector.__name__, layout=layout, rows=size):
+                        with patch.object(residual, "birth_cells", wraps=residual.birth_cells) as scan:
+                            list(detector(shape))
+                            scan.assert_called_once_with(shape)
+
+    def test_two_long_table_and_roster_paths_scale_without_rescans(self):
+        def sample(layout, size):
+            if layout == "table":
+                header = "| 메모 | 생년월일 | 연락처 |\n| --- | --- | --- |\n"
+                row = "| 상담 | 670114 | 010-5555-0123 |\n"
+            else:
+                header, row = "", "업무 확인 연락처 010-5555-0123\n"
+            return (header + row * size).encode()
+
+        def measured(layout, size):
+            raw = sample(layout, size)
+            start = time.process_time()
+            masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+            seconds = time.process_time() - start
+            self.assertNotIn(b"010-5555-0123", masked)
+            if layout == "table":
+                self.assertNotIn(b"670114", masked)
+            self.assertEqual(restore_bytes(masked, mapping), raw)
+            return seconds
+
+        for layout in ("table", "roster"):
+            with self.subTest(layout=layout):
+                pairs = [(measured(layout, 1000), measured(layout, 2000))
+                         for _ in range(3)]
+                small, large = (median(t) for t in zip(*pairs))
+                # Both forms should be near 2x. Allow headroom for runners,
+                # while the scan-count test independently catches rescans.
+                self.assertLessEqual(large, 3.5 * small,
+                                     f"{layout}: 1000={small:.3f}s, 2000={large:.3f}s")
+
+    def test_quoted_business_dates_do_not_create_a_birth_column(self):
+        raw = ('"메모","접수일"\n"서울, 상담","251128"\n'
+               '"재방문, ""대기""","251129"\n메일: test@example.invalid').encode()
+        masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+        self.assertIn(b"251128", masked)
+        self.assertIn(b"251129", masked)
+        self.assertNotIn(b"test@example.invalid", masked)
+        self.assertEqual(restore_bytes(masked, mapping), raw)
+
     def test_shape_only_pairs_mask_and_restore_byte_exact(self):
         cases = (
             ("가이드 2320008 / 870925", ("2320008", "870925")),

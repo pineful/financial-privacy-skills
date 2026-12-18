@@ -11,7 +11,10 @@ import re
 
 from identity_date import date_shape, valid_date
 
-SPACE = r'[ \t 　]'
+SPACE = r'[ \t\u00a0\u3000]'
+# Invisible format characters a copy-paste can leave in or around a value.
+IGNORABLE = '\u00ad\u200b\u200c\u200d\u2060\ufeff'
+IGN = rf'[{IGNORABLE}]'
 # List layout opening a line: bullets, circled numbers, (1) [1] #1 1. 1) 1-
 # 가. a) ... A mark is layout, never part of the value after it.
 MARK = (r'(?:[-•·*●○■□▪▫◆◇▶►▷▸→⇒※☞✓✔]|[①-⑳]|\(\d{1,2}\)|\[\d{1,2}\]|#\d{1,2}'
@@ -26,7 +29,7 @@ ROLE = r'(?:[가-힣]{1,6}' + SPACE + r'*(?:[/|,:\t]' + SPACE + r'*)?){0,2}'
 HEADER_BODY = (rf'{SPACE}*[\[(<]?{SPACE}*{ROLE}' + DOB_LABEL +
                rf'{SPACE}*(?:[(\[]{SPACE}*(?:[68]자리|YYMMDD|YYYYMMDD){SPACE}*[)\]]|목록|[\])>])?{SPACE}*[:：]?{SPACE}*')
 DOB_HEADER = re.compile(HEADER_BODY, re.I)
-DOB_TOKEN = (rf"(?P<tok>['’]?(?:(?P<date>\d{{6}}(?:\d{{2}})?)"
+DOB_TOKEN = (rf"(?P<tok>{IGN}*['’]?(?:(?P<date>\d(?:{IGN}*\d){{5}}(?:(?:{IGN}*\d){{2}})?)"
              rf"|(?P<y>(?:19|20)?\d{{2}})(?:년{SPACE}*|{SPACE}*[-./]{SPACE}*|{SPACE}+)"
              rf"(?P<m>\d{{1,2}})(?:월{SPACE}*|{SPACE}*[-./]{SPACE}*|{SPACE}+)(?P<d>\d{{1,2}})일?)"
              rf"(?:{SPACE}*-{SPACE}*[1-8](?:[*xX●•]{{1,6}})?)?)")
@@ -39,9 +42,13 @@ TABLE_RULE = re.compile(r'[\s|:\-]+')
 COLUMN_SPACER = 2
 
 
+_DROP_IGNORABLE = dict.fromkeys(map(ord, IGNORABLE))
+
+
 def _number(m):
     if m['date']:
-        return m['date'] if date_shape(m['date']) else None
+        date = m['date'].translate(_DROP_IGNORABLE)
+        return date if date_shape(date) else None
     y = m['y']
     years = [y] if len(y) == 4 else ['19' + y, '20' + y]
     if not any(valid_date(v, m['m'], m['d']) for v in years):
@@ -53,7 +60,7 @@ def _cells(body, offset, bare=False):
     """Date cells in one line: one decorated cell, or several bare dates.
     Under a header that held its own first value, a cell is the bare date."""
     cell = DOB_CELL.fullmatch(body)
-    if cell and bare and body.strip(' \t\u00a0\u3000') != cell['tok']:
+    if cell and bare and body.strip(' \t\u00a0\u3000' + IGNORABLE) != cell['tok'].strip(IGNORABLE):
         return []
     if cell:
         number = _number(cell)
@@ -70,10 +77,42 @@ def _cells(body, offset, bare=False):
     return found if len(found) > 1 else []
 
 
-def _table_cells(body):
-    if '|' not in body:
+# Parse one pasted CSV row without losing raw coordinates. A quoted field
+# can contain commas and escaped quotes. Multiline fields are not inferred.
+_CSV_FIELD = re.compile(r'[ \t\u00a0\u3000]*(?:"(?P<quoted>(?:[^"]|"")*)"[ \t\u00a0\u3000]*|(?P<plain>[^",]*))(?P<sep>,|$)')
+
+
+def _csv_cells(body):
+    cells, pos = [], 0
+    while True:
+        match = _CSV_FIELD.match(body, pos)
+        if match is None:
+            return None
+        field = 'quoted' if match['quoted'] is not None else 'plain'
+        cells.append((match.start(field), match[field]))
+        if not match['sep']:
+            return cells
+        pos = match.end()
+
+
+def _table_cells(body, delim='|'):
+    if delim not in body:
         return None
-    inner = body.strip(' \t 　')
+    if delim == ',':
+        return _csv_cells(body)
+    if delim != '|':
+        out, pos = [], 0
+        for part in body.split(delim):
+            # A pasted cell may wrap the value in quotes.
+            q = part.strip(' \t\u00a0\u3000')
+            if len(q) > 1 and q[0] == q[-1] == '"':
+                lead = part.index('"') + 1
+                out.append((pos + lead, q[1:-1]))
+            else:
+                out.append((pos, part))
+            pos += len(part) + 1
+        return out
+    inner = body.strip(' \t\u00a0\u3000')
     inner = inner[1:] if inner.startswith('|') else inner
     inner = inner[:-1] if inner.endswith('|') else inner
     out, pos, base = [], 0, body.index(inner) if inner else 0
@@ -81,6 +120,23 @@ def _table_cells(body):
         out.append((base + pos, part))
         pos += len(part) + 1
     return out
+
+
+# A header row names the birth field as one of its delimited fields: a pipe
+# table, an Excel paste (tab) or a CSV line. Rows below split the same way.
+TABLE_DELIMS = ('|', '\t', ',')
+
+
+def _header_column(body):
+    for delim in TABLE_DELIMS:
+        row = _table_cells(body, delim)
+        # A pipe row may hold one cell; a CSV or tab row needs two fields.
+        if row is None or (delim != '|' and len(row) < 2):
+            continue
+        for i, (_, part) in enumerate(row):
+            if DOB_HEADER.fullmatch(part):
+                return delim, i
+    return None
 
 
 def birth_cells(text):
@@ -95,30 +151,27 @@ def birth_cells(text):
     cells = 0
     bare = False
     table = None
+    delim = '|'
     for line in re.finditer(r'[^\r\n]*(?:\r\n|\r|\n|$)', text):
         if not line.group():
             break
         body = re.sub(r'(?:\r\n|\r|\n)$', '', line.group())
         at = line.start()
-        row = _table_cells(body)
-        if row is not None:
-            if table is not None and not TABLE_RULE.fullmatch(body):
+        if table is not None:
+            row = _table_cells(body, delim)
+            if row is not None and (delim == '|' or len(row) > 1):
+                if delim == '|' and TABLE_RULE.fullmatch(body):
+                    continue
                 if len(row) > table:
                     a, part = row[table]
-                    found = _cells(part, at + a)
-                    spans.extend(found)
+                    spans.extend(_cells(part, at + a))
                 continue
-            if table is not None:
-                continue
-            for i, (a, part) in enumerate(row):
-                if DOB_HEADER.fullmatch(part):
-                    table = i
-                    break
-            if table is not None:
-                header, run, allowed, cells, bare = True, 0, 1, 0, False
-                continue
-        else:
             table = None
+        found_header = _header_column(body)
+        if found_header:
+            delim, table = found_header
+            header, run, allowed, cells, bare = True, 0, 1, 0, False
+            continue
         if DOB_HEADER.fullmatch(body):
             header, run, allowed, cells, bare = True, 0, 1, 0, False
             continue

@@ -161,15 +161,19 @@ def _list_marker(text, m):
     return bool(mark) and m.end() <= mark.end()
 
 
-def _number_groups(text, start, end, *, pair_scan=False):
+def _number_groups(text, start, end, *, pair_scan=False, cells=None):
     """Collect normalized numeric units, but retain exact raw coordinates."""
     group = []
     # A date the birth column recognises is one birth value, whatever its
     # presentation ("76년05월24일생", "1976. 5. 24.", "1976 05 24").
-    cells = birth_cells(text)
+    # Callers parse the column once per review and pass it in; parsing here
+    # for every region would rescan the whole text per region.
+    if cells is None:
+        cells = birth_cells(text)
     lo = bisect_right(cells, (start,)) if cells else 0
     columns = []
-    for c in cells[lo:]:
+    for i in range(lo, len(cells)):
+        c = cells[i]
         if c[0] >= end:
             break
         if c[1] <= end:
@@ -327,10 +331,11 @@ def _records(text):
 
 def _labelled_fragments(scan):
     """Yield original numeric chunks, not arbitrary text between them."""
+    cells = birth_cells(scan)
     for start,end in _records(scan):
         cursor = start
         candidates = []
-        for group in _number_groups(scan,start,end):
+        for group in _number_groups(scan,start,end,cells=cells):
             for shape in _shapes(group):
                 a,b = shape[0][0],shape[-1][1]
                 number = ''.join(p[2] for p in shape)
@@ -462,9 +467,10 @@ def _shape_pairs(scan):
     cursor = 0
     # Scan each region separately so no synthetic candidate can straddle a phone.
     phones = tuple(PAIR_PHONE.finditer(scan))
+    cells = birth_cells(scan)
     regions = zip((0, *(m.end() for m in phones)), (*(m.start() for m in phones), len(scan)))
     for group in (group for lo, hi in regions
-                  for group in _number_groups(scan, lo, hi, pair_scan=True)):
+                  for group in _number_groups(scan, lo, hi, pair_scan=True, cells=cells)):
         for shape in _shapes(group, pair_scan=True):
             a,b = shape[0][0],shape[-1][1]
             number = ''.join(p[2] for p in shape)
