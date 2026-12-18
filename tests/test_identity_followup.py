@@ -3,6 +3,7 @@ import json
 import hashlib
 from io import BytesIO
 from pathlib import Path
+import re
 import subprocess
 import time
 from statistics import median
@@ -27,6 +28,8 @@ from evaluation.ci.identity_layout_cases import (
 )
 
 DEST = "selected-ai:synthetic-capture"
+TOKEN_BYTES = re.compile(rb"ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END")
+TOKEN_TEXT = re.compile(r"ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END")
 
 
 class IdentityFollowupTest(unittest.TestCase):
@@ -36,6 +39,8 @@ class IdentityFollowupTest(unittest.TestCase):
             (('"메모","생년월일"', '"서울, 상담","670114"', '"재방문, ""대기""","780216"'),
              ('670114', '780216')),
             (('메모\t생년월일', '접수\t670114', '재방문\t780216'), ('670114', '780216')),
+            (('성명\t생년월일\t메모', '가\t670114\t접수', '나\t780216\t재방문',
+              '다\t690408\t방문'), ('670114', '780216', '690408')),
             (('생년월일', '67\u200b0114', '78\u200b0216'), ('67\u200b0114', '78\u200b0216')),
             (('생년월일', '① 670114', '① 780216', '① 690408', '뒷자리',
               '① 2123048', '① 1452093', '① 2593074'),
@@ -54,9 +59,15 @@ class IdentityFollowupTest(unittest.TestCase):
                     dispatch(Handoff(payload, digest), digest, DEST, captured.append,
                              full_input_byte_limit=MAX_BYTES)
                     self.assertEqual(captured, [payload])
-                    received = json.loads(captured[0])["prompt"]
+                    received = TOKEN_TEXT.sub(" ", json.loads(captured[0])["prompt"])
                     for value in sensitive:
                         self.assertNotIn(value, received)
+
+    def test_visible_digit_check_ignores_token_hex_but_not_raw_date(self):
+        token = b"ZPRIV2_" + b"a" * 32 + b"_" + b"b" * 12 + b"670114" + b"b" * 14 + b"_END"
+        self.assertIn(b"670114", token)
+        self.assertNotIn(b"670114", TOKEN_BYTES.sub(b" ", token))
+        self.assertIn(b"670114", TOKEN_BYTES.sub(b" ", token + b" 670114"))
 
     def test_birth_column_is_scanned_once_per_detector_pass(self):
         # Count full-input scans instead of relying on CI runner clock speed.
@@ -85,9 +96,12 @@ class IdentityFollowupTest(unittest.TestCase):
             start = time.process_time()
             masked, mapping = make_mask(raw, ".txt", None, prompt=True)
             seconds = time.process_time() - start
-            self.assertNotIn(b"010-5555-0123", masked)
+            # Token hex can contain any digit run by chance; check only text
+            # outside tokens.
+            visible = TOKEN_BYTES.sub(b" ", masked)
+            self.assertNotIn(b"010-5555-0123", visible)
             if layout == "table":
-                self.assertNotIn(b"670114", masked)
+                self.assertNotIn(b"670114", visible)
             self.assertEqual(restore_bytes(masked, mapping), raw)
             return seconds
 
@@ -109,6 +123,36 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertIn(b"251129", masked)
         self.assertNotIn(b"test@example.invalid", masked)
         self.assertEqual(restore_bytes(masked, mapping), raw)
+
+    def test_hand_typed_csv_rows_keep_the_birth_column(self):
+        cases = (
+            ('메모,생년월일', '"서울 상담,670114', '재방문,780216', '방문,690408'),
+            ('메모,생년월일', '서울 "VIP" 상담,670114', '재방문,780216', '방문,690408'),
+            ('메모,생년월일', '접수,670114', '', '재방문,780216', '방문,690408'),
+            ('메모\t생년월일', '접수\t670114', '', '재방문\t780216', '방문\t690408'),
+        )
+        for rows in cases:
+            for eol in ('\n', '\r\n', '\r'):
+                with self.subTest(rows=rows, eol=repr(eol)):
+                    raw = eol.join(rows).encode()
+                    masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                    self.assertEqual(restore_bytes(masked, mapping), raw)
+                    visible = TOKEN_BYTES.sub(b" ", masked)
+                    for value in (b"670114", b"780216", b"690408"):
+                        self.assertNotIn(value, visible)
+
+    def test_next_table_after_an_empty_line_is_not_a_birth_column(self):
+        for sep in (',', '\t'):
+            rows = (f'메모{sep}생년월일', f'가{sep}670114', f'나{sep}780216', '',
+                    f'지점{sep}접수일', f'강남{sep}251128', f'서초{sep}251129')
+            with self.subTest(sep=repr(sep)):
+                raw = '\n'.join(rows).encode()
+                masked, mapping = make_mask(raw, ".txt", None, prompt=True)
+                visible = TOKEN_BYTES.sub(b" ", masked)
+                self.assertNotIn(b"670114", visible)
+                self.assertIn(b"251128", visible)
+                self.assertIn(b"251129", visible)
+                self.assertEqual(restore_bytes(masked, mapping), raw)
 
     def test_shape_only_pairs_mask_and_restore_byte_exact(self):
         cases = (

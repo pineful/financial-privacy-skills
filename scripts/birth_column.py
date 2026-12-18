@@ -99,7 +99,11 @@ def _table_cells(body, delim='|'):
     if delim not in body:
         return None
     if delim == ',':
-        return _csv_cells(body)
+        cells = _csv_cells(body)
+        if cells is not None:
+            return cells
+        # A hand-typed row may hold a stray quote. Keep the column by falling
+        # back to a plain split rather than ending the table at that row.
     if delim != '|':
         out, pos = [], 0
         for part in body.split(delim):
@@ -152,24 +156,35 @@ def birth_cells(text):
     bare = False
     table = None
     delim = '|'
+    gap = 0
     for line in re.finditer(r'[^\r\n]*(?:\r\n|\r|\n|$)', text):
         if not line.group():
             break
         body = re.sub(r'(?:\r\n|\r|\n)$', '', line.group())
         at = line.start()
+        if table is not None and delim != '|' and not body.strip():
+            # One empty line inside a pasted CSV or tab table keeps the column.
+            gap += 1
+            if gap <= 1:
+                continue
+            table = None
         if table is not None:
             row = _table_cells(body, delim)
             if row is not None and (delim == '|' or len(row) > 1):
                 if delim == '|' and TABLE_RULE.fullmatch(body):
                     continue
-                if len(row) > table:
-                    a, part = row[table]
-                    spans.extend(_cells(part, at + a))
-                continue
+                found = _cells(row[table][1], at + row[table][0]) if len(row) > table else []
+                if not (gap and not found):
+                    gap = 0
+                    spans.extend(found)
+                    continue
+                # After an empty line, a row without a date in the column
+                # starts something else, such as the next table's header.
             table = None
         found_header = _header_column(body)
         if found_header:
             delim, table = found_header
+            gap = 0
             header, run, allowed, cells, bare = True, 0, 1, 0, False
             continue
         if DOB_HEADER.fullmatch(body):
