@@ -129,6 +129,16 @@ def _table_cells(body, delim='|'):
 # A header row names the birth field as one of its delimited fields: a pipe
 # table, an Excel paste (tab) or a CSV line. Rows below split the same way.
 TABLE_DELIMS = ('|', '\t', ',')
+# An empty birth cell, or one holding only a dash or dot, keeps the column.
+PLACEHOLDER = ' \t\u00a0\u3000' + IGNORABLE + '-.·/_–—'
+# Words a register puts in a birth cell it cannot fill. A closed list: any
+# other text at the header position leaves the row's layout unproven.
+PLACEHOLDER_WORD = re.compile(
+    rf'{SPACE}*(?:미상|미기재|미입력|미확인|없음|해당{SPACE}*없음|모름|확인{SPACE}*(?:중|필요)'
+    rf'|n/?a|unknown){SPACE}*', re.I)
+# A value this tool already masked. At final dispatch the birth cell holds
+# its token, which still proves that the field is in place.
+MASKED_CELL = re.compile(r'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END')
 
 
 def _header_column(body):
@@ -137,26 +147,48 @@ def _header_column(body):
         # A pipe row may hold one cell; a CSV or tab row needs two fields.
         if row is None or (delim != '|' and len(row) < 2):
             continue
-        for i, (_, part) in enumerate(row):
-            if DOB_HEADER.fullmatch(part):
-                return delim, i, len(row)
+        columns = tuple(i for i, (_, part) in enumerate(row) if DOB_HEADER.fullmatch(part))
+        if columns:
+            return delim, columns, len(row)
     return None
 
 
-def _column_cells(row, table, width, at):
-    """Return (aligned dates, protected dates) using exact source spans.
+_DATE_IN_CELL = re.compile(r'(?<!\d)' + DOB_TOKEN + r'(?!' + IGN + r'*\d)')
 
-    Extra delimiters may belong to any field, even when there is only one
-    plausible date or the cell at the header offset contains text. Neither
-    condition proves the column. Every possible birth position is protected
-    until the source row has its actual delimiters restored.
+
+def _protected_dates(row, at):
+    """Dates can be embedded in non-date text in a damaged field."""
+    for offset, part in row:
+        # Ignore real mask-token syntax without altering source offsets.
+        visible = MASKED_CELL.sub(lambda m: ' ' * len(m[0]), part)
+        for match in _DATE_IN_CELL.finditer(visible):
+            number = _number(match)
+            if number:
+                yield at + offset + match.start('tok'), at + offset + match.end('tok'), number
+
+
+def _column_cells(row, tables, width, at, malformed=False):
+    """Only structurally regular rows retain non-birth dates.
+
+    A date or placeholder at the expected offset is a sanity check, not proof:
+    omitted separators and accidental separators can cancel out. For observed
+    shape/quoting conflicts do not infer where an omission occurred.
     """
-    extra = len(row) - width
-    if extra <= 0:
-        aligned = _cells(row[table][1], at + row[table][0]) if len(row) > table else []
-        return aligned, []
-    return [], [span for a, part in row[table:table + extra + 1]
-                for span in _cells(part, at + a)]
+    while len(row) > width and not row[-1][1].strip(' \t\u00a0\u3000' + IGNORABLE):
+        row = row[:-1]
+    if malformed or len(row) != width:
+        return [], list(_protected_dates(row, at))
+
+    aligned = []
+    for table in tables:
+        offset, part = row[table]
+        birth = _cells(part, at + offset)
+        if not (birth or not part.strip(PLACEHOLDER)
+                or PLACEHOLDER_WORD.fullmatch(part) or MASKED_CELL.fullmatch(part.strip(' \t\u00a0\u3000' + IGNORABLE))):
+            return [], list(_protected_dates(row, at))
+        aligned.extend(birth)
+    # Named birth columns are mandatory at dispatch as well as in the copy.
+    return aligned, aligned
 
 
 def birth_cells(text):
@@ -191,10 +223,15 @@ def birth_scan(text):
             table = None
         if table is not None:
             row = _table_cells(body, delim)
-            if row is not None and (delim == '|' or len(row) > 1):
+            if row is None and delim != '|' and _cells(body, at):
+                # A collapsed one-field row can still carry the birth date.
+                row = [(0, body)]
+            if row is not None:
                 if delim == '|' and TABLE_RULE.fullmatch(body):
                     continue
-                found, unclear = _column_cells(row, table, width, at)
+                found, unclear = _column_cells(
+                    row, table, width, at,
+                    malformed=delim == ',' and '"' in body and _csv_cells(body) is None)
                 if not (gap and not found and not unclear):
                     gap = 0
                     spans.extend(found)

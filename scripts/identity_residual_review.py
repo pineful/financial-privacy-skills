@@ -759,7 +759,7 @@ def identity_findings(text):
     aligned, protected = birth_scan(scan)
     # An uncertain column may still provide the front of an ID pair. Keep
     # that detection evidence without treating any candidate as confirmed.
-    cells = tuple(sorted(aligned + protected)) if protected else aligned
+    cells = tuple(sorted(set(aligned + protected))) if protected else aligned
     explicit=set(_labelled_fragments(scan, cells=cells))
     shaped_groups=[]
     optional=[]

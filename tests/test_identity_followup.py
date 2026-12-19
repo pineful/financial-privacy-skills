@@ -251,6 +251,93 @@ class IdentityFollowupTest(unittest.TestCase):
         self.assertNotIn('780216', visible)
         self.assertEqual(restore_bytes(masked, mapping), raw)
 
+    def test_rows_that_hide_a_moved_field_protect_every_date(self):
+        # A memo comma offset by a missing field keeps the width; a missing
+        # leading field moves the date left. Neither row shows its layout.
+        first = '서울 강남 지점 첫 방문 상담 완료 후 재방문 예정'
+        cases = (
+            ('메모,생년월일,접수일', f'{first},670114,251127', '서울, 상담,780216'),
+            ('메모\t생년월일\t접수일', f'{first}\t670114\t251127', '서울\t상담\t780216'),
+            ('성명,메모,생년월일', f'가,{first},670114', '상담,780216'),
+            ('성명,메모,생년월일,접수일', f'가,{first},670114,251127', '상담,780216,251128'),
+        )
+        for rows in cases:
+            for eol in ('\n', '\r\n'):
+                with self.subTest(rows=rows, eol=repr(eol)):
+                    raw = eol.join(rows).encode()
+                    masked, mapping = make_mask(raw, '.txt', None, prompt=True)
+                    safe = TOKEN_BYTES.sub(b' ', masked)
+                    self.assertNotIn(b'670114', safe)
+                    self.assertNotIn(b'780216', safe)
+                    self.assertEqual(restore_bytes(masked, mapping), raw)
+                    preview = IdentityPairReview(raw, {}, None, None, preview=True)
+                    plan = make_mask(raw, '.txt', None, prompt=True, identity_review=preview)
+                    self.assertEqual(plan['locations'], [])
+                    offsets = {(p['line'], p['column']) for p in plan['cannot_keep']}
+                    self.assertIn((3, rows[-1].index('780216') + 1), offsets)
+
+    def test_trailing_delimiters_and_placeholders_keep_business_dates(self):
+        first = '서울 강남 지점 첫 방문 상담 완료 후 재방문 예정'
+        head = ('성명,생년월일,접수일,메모', f'가,670114,251127,{first}')
+        cases = (
+            (('성명,생년월일,접수일', '가,670114,251127', '나,780216,251128,', '다,690408,251129,'),
+             ('780216', '690408')),
+            (('성명\t생년월일\t접수일', '가\t670114\t251127', '나\t780216\t251128\t',
+              '다\t690408\t251129\t'), ('780216', '690408')),
+            (head + ('나,미상,251128,전화', '다,확인 중,251129,방문'), ()),
+            (head + ('나,-,251128,전화', '다,,251129,방문'), ()),
+        )
+        for rows, births in cases:
+            with self.subTest(rows=rows):
+                raw = '\n'.join(rows).encode()
+                masked, mapping = make_mask(raw, '.txt', None, prompt=True)
+                safe = TOKEN_BYTES.sub(b' ', masked)
+                for value in ('251128', '251129'):
+                    self.assertIn(value.encode(), safe)
+                for value in births + ('670114',):
+                    self.assertNotIn(value.encode(), safe)
+                self.assertEqual(restore_bytes(masked, mapping), raw)
+
+    def test_uncertain_row_keeps_no_dates_and_checks_every_birth_column(self):
+        cases = (
+            ('성명,생년월일,접수일,메모', '가,670114,251127,일반',
+             '나,780216,251128', ('780216', '251128'), ()),
+            ('메모,생년월일,접수일', '일반,670114,251127',
+             '서울" 상담,미상,출생 관련 780216 재확인', ('780216',), ()),
+            ('이름,생년월일,접수일', '가,670114,251127',
+             '780216', ('780216',), ()),
+            ('성명,본인 생년월일,접수일,가족 생년월일',
+             '가,670114,251127,670115', '나,780216,251128,690408',
+             ('780216', '690408'), ('251128',)),
+        )
+        for header, regular, row, protected, allowed in cases:
+            with self.subTest(row=row):
+                raw = "\r\n".join((header, regular, row)).encode()
+                masked, mapping = make_mask(raw, '.txt', None, prompt=True)
+                stage = lambda prompt: json.dumps(
+                    {"destination": DEST, "prompt": prompt, "books": []},
+                    ensure_ascii=False).encode()
+                unmasked_payload = stage('\r\n'.join((header, row)))
+                unmasked_hash = hashlib.sha256(unmasked_payload).hexdigest()
+                with self.assertRaises(ValueError):
+                    dispatch(Handoff(unmasked_payload, unmasked_hash), unmasked_hash, DEST,
+                             lambda _: self.fail("unmasked input reached receiver"),
+                             full_input_byte_limit=MAX_BYTES,
+                             reviewed_identity=review_identity_spans(
+                                 Handoff(unmasked_payload, unmasked_hash)))
+                payload = stage(masked.decode())
+                digest = hashlib.sha256(payload).hexdigest()
+                received = []
+                dispatch(Handoff(payload, digest), digest, DEST, received.append,
+                         full_input_byte_limit=MAX_BYTES)
+                self.assertEqual(len(received), 1)
+                visible = TOKEN_TEXT.sub(' ', json.loads(received[0])['prompt'])
+                for value in protected:
+                    self.assertNotIn(value, visible)
+                for value in allowed:
+                    self.assertIn(value, visible)
+                self.assertEqual(restore_bytes(masked, mapping), raw)
+
     def test_quoted_csv_comma_needs_no_review(self):
         # A quoted memo comma does not move the column, so nothing is unclear.
         raw = ('메모,생년월일,접수일\n"서울, 251127 상담",670114,251128\n'
