@@ -86,7 +86,10 @@ class ReviewFeedback(unittest.TestCase):
                     masked,mapping=make_mask(raw,suffix,'columns',mask_amounts=opt)
                     self.assertNotIn(b'EX-42',masked)
                     if suffix=='.txt':
-                        self.assertIn(b'123-4567-890123',masked)
+                        # The final boundary independently recognizes an identity-shaped
+                        # suffix. Keep neither that suffix nor an unmasked half.
+                        self.assertNotIn(b'123-4567-890123',masked)
+                        self.assertNotIn(b'890123',masked)
                     self.assertEqual('3억2천만원'.encode() in masked,not opt)
                     self.assertEqual(restore_bytes(masked,mapping),raw)
 

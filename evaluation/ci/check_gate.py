@@ -41,4 +41,9 @@ for row in cases:
         bad.append(row["id"])
 if bad or vertical < 7:
     raise SystemExit(f"FAIL: synthetic regression IDs {bad}; Japanese vertical correct {vertical}/12 (min 7)")
-print(f"PASS 1000 cases; no unintended original value receipts; Japanese vertical {vertical}/12 correct")
+challenges = sum(bool(x["receiver_matched_source_values"]) for x in cases if x["id"] in probes)
+vertical_holds = [x["id"] for x in cases if x["group"] == "ocr" and
+                  x["format"] == "ja-vertical" and x["expected"] is not None and not x["received"]]
+print(f"PASS regression matrix (not release safety): raw matches outside deliberate challenge cases = 0; "
+      f"deliberate legacy preview challenge receipts containing a synthetic raw identifier = {challenges}/{len(probes)}; "
+      f"Japanese vertical projected {vertical}/12, held expected-valid fixtures {vertical_holds}.")

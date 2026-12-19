@@ -1,5 +1,4 @@
 """Local review-only structural masking. Never returns an original input key or value."""
-import argparse
 import csv
 import io
 import json
@@ -10,8 +9,9 @@ import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
-from document_preview import A, P, W, S, MAX_FILE, MAX_TEXT, ini_form, markdown, offline, xml_part, xroot, yaml_form
+from document_preview import A, P, W, S, MAX_FILE, MAX_TEXT, ini_form, markdown, xml_part, xroot, yaml_form
 from hancom_input import HP, hwpx_lines, hwpx_sections
+from local_no_egress import SafeArguments, require_no_egress
 
 def normalize(label):
     return ''.join(c for c in unicodedata.normalize('NFKC',label).casefold() if c.isalnum())
@@ -303,16 +303,19 @@ def inspect(path,layout):
     return blocks
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__)
+    p=SafeArguments(description=__doc__)
     p.add_argument('source',type=Path)
     p.add_argument('--layout',choices=('pairs','columns'),required=True)
     a=p.parse_args()
     try:
-        guard=offline()
-        if guard!='linux_no_new_sockets':raise ValueError('unverified network isolation')
+        guard=require_no_egress()
         import resource
         resource.setrlimit(resource.RLIMIT_AS,(512*1024*1024,512*1024*1024))
         resource.setrlimit(resource.RLIMIT_CPU,(8,9))
+    except Exception:
+        print('BLOCKED_REVIEW_REQUIRED: verified Linux network isolation is unavailable.',file=sys.stderr)
+        return 2
+    try:
         blocks=inspect(a.source,a.layout)
         encoded=json.dumps({'state':'REVIEW_REQUIRED','network_guard':guard,'blocks':blocks},ensure_ascii=False)
         if len(encoded.encode('utf-8'))>MAX_TEXT:raise ValueError('output bounds')
