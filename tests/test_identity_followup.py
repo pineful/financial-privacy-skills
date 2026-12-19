@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from birth_column import birth_scan
 from ai_handoff import Handoff, MAX_BYTES, dispatch, review_identity_spans
 from identity_pair_review import IdentityPairReview
 import identity_residual_review as residual
@@ -245,7 +246,7 @@ class IdentityFollowupTest(unittest.TestCase):
         dispatch(Handoff(payload, digest), digest, DEST, received.append, full_input_byte_limit=MAX_BYTES)
         self.assertEqual(len(received), 1)
         visible = TOKEN_TEXT.sub(' ', json.loads(received[0])['prompt'])
-        self.assertIn('251128', visible)
+        self.assertNotIn('251128', visible)  # Missing birth field cannot confirm alignment.
         self.assertIn('251129', visible)
         self.assertNotIn('670114', visible)
         self.assertNotIn('780216', visible)
@@ -276,16 +277,12 @@ class IdentityFollowupTest(unittest.TestCase):
                     offsets = {(p['line'], p['column']) for p in plan['cannot_keep']}
                     self.assertIn((3, rows[-1].index('780216') + 1), offsets)
 
-    def test_trailing_delimiters_and_placeholders_keep_business_dates(self):
-        first = '서울 강남 지점 첫 방문 상담 완료 후 재방문 예정'
-        head = ('성명,생년월일,접수일,메모', f'가,670114,251127,{first}')
+    def test_trailing_delimiters_keep_only_aligned_business_dates(self):
         cases = (
             (('성명,생년월일,접수일', '가,670114,251127', '나,780216,251128,', '다,690408,251129,'),
              ('780216', '690408')),
             (('성명\t생년월일\t접수일', '가\t670114\t251127', '나\t780216\t251128\t',
               '다\t690408\t251129\t'), ('780216', '690408')),
-            (head + ('나,미상,251128,전화', '다,확인 중,251129,방문'), ()),
-            (head + ('나,-,251128,전화', '다,,251129,방문'), ()),
         )
         for rows, births in cases:
             with self.subTest(rows=rows):
@@ -297,6 +294,59 @@ class IdentityFollowupTest(unittest.TestCase):
                 for value in births + ('670114',):
                     self.assertNotIn(value.encode(), safe)
                 self.assertEqual(restore_bytes(masked, mapping), raw)
+
+    def test_unconfirmed_birth_fields_are_not_releaseable(self):
+        cases = (
+            ('메모,생년월일,접수일', '서울,,251128'),
+            ('메모,생년월일,접수일', '서울,미상,251128'),
+            ('메모,생년월일,접수일', '서울,확인 중,251128'),
+            ('메모,생년월일,접수일', '서울,-,251128'),
+            ('메모,생년월일,접수일', '서울,670114 확인,251128'),
+            ('메모\t생년월일\t접수일', '서울\t미상\t251128'),
+            ('|메모|생년월일|접수일|', '|서울||251128|'),
+            ('이름,본인 생년월일,가족 생년월일,접수일', '가,670114,,251128'),
+        )
+        def handoff(prompt):
+            payload = json.dumps({'destination': DEST, 'prompt': prompt, 'books': []},
+                                 ensure_ascii=False).encode()
+            return Handoff(payload, hashlib.sha256(payload).hexdigest())
+
+        for header, row in cases:
+            for sep in ('\n', '\r\n'):
+                with self.subTest(header=header, row=row, separator=repr(sep)):
+                    raw = sep.join((header, row)).encode()
+                    copy, mapping = make_mask(raw, '.txt', None, prompt=True)
+                    self.assertNotIn(b'251128', TOKEN_BYTES.sub(b' ', copy))
+                    self.assertEqual(restore_bytes(copy, mapping), raw)
+                    result = make_mask(raw, '.txt', None, prompt=True,
+                                       identity_review=IdentityPairReview(raw, {}, None, None,
+                                                                          preview=True))
+                    self.assertEqual(result['locations'], [])
+                    # Preview lists no keep option even when another
+                    # automatic detector has already covered this position.
+                    offset = len(header) + len(sep) + row.index('251128')
+                    self.assertIn((offset, offset + 6), residual.identity_plan(raw.decode()).shaped)
+                    with self.assertRaisesRegex(ValueError, 'invalid identity pair review'):
+                        make_mask(raw, '.txt', None, prompt=True, identity_review=IdentityPairReview(
+                            raw, {}, None, None, approval=result['review_digest'], business=('1',)))
+                    masked = handoff(copy.decode())
+                    received = []
+                    dispatch(masked, masked.approval_digest, DEST, received.append,
+                             full_input_byte_limit=MAX_BYTES)
+                    self.assertEqual(received, [masked.outbound])
+                    unmasked = handoff(raw.decode())
+                    with self.assertRaises(ValueError):
+                        dispatch(unmasked, unmasked.approval_digest, DEST, received.append,
+                                 full_input_byte_limit=MAX_BYTES)
+                    self.assertEqual(received, [masked.outbound])
+
+    def test_fixed_mask_token_is_not_a_date_in_an_uncertain_row(self):
+        token = 'ZPRIV2_' + 'a' * 32 + '_' + 'b' * 12 + '670114' + 'b' * 14 + '_END'
+        row = f'메모,생년월일,접수일\n{token},미상,251128'
+        aligned, protected = birth_scan(row)
+        self.assertEqual(aligned, ())
+        start = row.rindex('251128')
+        self.assertEqual(protected, ((start, start + 6, '251128'),))
 
     def test_uncertain_row_keeps_no_dates_and_checks_every_birth_column(self):
         cases = (

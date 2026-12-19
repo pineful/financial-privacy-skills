@@ -129,15 +129,8 @@ def _table_cells(body, delim='|'):
 # A header row names the birth field as one of its delimited fields: a pipe
 # table, an Excel paste (tab) or a CSV line. Rows below split the same way.
 TABLE_DELIMS = ('|', '\t', ',')
-# An empty birth cell, or one holding only a dash or dot, keeps the column.
-PLACEHOLDER = ' \t\u00a0\u3000' + IGNORABLE + '-.·/_–—'
-# Words a register puts in a birth cell it cannot fill. A closed list: any
-# other text at the header position leaves the row's layout unproven.
-PLACEHOLDER_WORD = re.compile(
-    rf'{SPACE}*(?:미상|미기재|미입력|미확인|없음|해당{SPACE}*없음|모름|확인{SPACE}*(?:중|필요)'
-    rf'|n/?a|unknown){SPACE}*', re.I)
 # A value this tool already masked. At final dispatch the birth cell holds
-# its token, which still proves that the field is in place.
+# its token, which retains the same layout treatment as an undecorated date.
 MASKED_CELL = re.compile(r'ZPRIV2_[0-9a-f]{32}_[0-9a-f]{32}_END')
 
 
@@ -168,26 +161,36 @@ def _protected_dates(row, at):
 
 
 def _column_cells(row, tables, width, at, malformed=False):
-    """Only structurally regular rows retain non-birth dates.
+    """Retain non-birth dates only on rows with strong column evidence.
 
-    A date or placeholder at the expected offset is a sanity check, not proof:
-    omitted separators and accidental separators can cancel out. For observed
-    shape/quoting conflicts do not infer where an omission occurred.
+    A placeholder establishes no alignment, even when the width matches.
+    Treat all date candidates on such a row as mandatory masks. The local
+    reviewer and final dispatch must not promote them based on shape alone.
+    A bare date is a sanity check rather than proof of the original layout.
     """
     while len(row) > width and not row[-1][1].strip(' \t\u00a0\u3000' + IGNORABLE):
         row = row[:-1]
     if malformed or len(row) != width:
         return [], list(_protected_dates(row, at))
 
-    aligned = []
+    aligned, regular = [], True
     for table in tables:
         offset, part = row[table]
-        birth = _cells(part, at + offset)
-        if not (birth or not part.strip(PLACEHOLDER)
-                or PLACEHOLDER_WORD.fullmatch(part) or MASKED_CELL.fullmatch(part.strip(' \t\u00a0\u3000' + IGNORABLE))):
-            return [], list(_protected_dates(row, at))
-        aligned.extend(birth)
-    # Named birth columns are mandatory at dispatch as well as in the copy.
+        field = part.strip(' \t\u00a0\u3000' + IGNORABLE)
+        if MASKED_CELL.fullmatch(field):
+            continue
+        dates = _cells(part, at + offset)
+        aligned.extend(dates)
+        # An exactly covered span excludes a name, marker, or note. This
+        # also keeps a masked span with a surrounding note conservative.
+        regular &= (len(dates) == 1
+                    and part[dates[0][0] - at - offset:dates[0][1] - at - offset]
+                    .strip(' \t\u00a0\u3000' + IGNORABLE) == field)
+    if not regular:
+        # Keep the birth spans for pairing, and never lose a known birth
+        # span if its form is broader than the embedded-date matcher.
+        protected = sorted(set(aligned) | set(_protected_dates(row, at)))
+        return aligned, protected
     return aligned, aligned
 
 
