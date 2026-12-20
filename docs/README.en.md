@@ -1,6 +1,20 @@
 # Financial Privacy Skills
 
-**Korean masking update.** The local rules check more formatted bank accounts, grouped or labeled payment cards, KRW amounts and contextual name candidates. In simple Excel tables, recognized headings include `계좌` (account), `전화` (phone) and `금액` (amount); those value cells are masked as a whole. Unknown headers and unlabeled prose may still leave sensitive data behind. Inspect the exact copy before transmission.
+Mask financial and personal data on your own computer before using AI, then restore approved values locally. The standalone Python CLI is tested on Windows x64 and Linux. After installation, the default workflow needs no AI account or API key.
+
+[한국어](../README.md) | English | [日本語](README.ja.md)
+
+**[Download v1.3.0](https://github.com/pineful/financial-privacy-skills/releases/tag/v1.3.0)** · [Install and try it](#install-and-try-with-synthetic-files) · [Change log](../CHANGELOG.md) · [MIT license](../LICENSE)
+
+Extract **Source code (zip)**. Open a terminal in the extracted folder that contains `scripts`. With Python 3.12, this built-in demo needs no sample file, additional package, or key:
+
+```bash
+python scripts/demo.py mask --lang en
+```
+
+Expect `REVIEW_REQUIRED` and a synthetic status. This is not a scan of an actual file. The file workflow below uses `age` to protect the recovery map.
+
+**New in v1.3.0:** Pasted birth-date tables remain protected across page markers, blank lines, and multiline notes. Business dates may also be masked when a pasted boundary is ambiguous. If you need independently identified business dates, use a supported original XLSX file locally and inspect the result. Amounts are kept by default; use `--mask-amounts` if they are sensitive. Masking is not permission to share. Keep the original, private key, and recovery map on your computer.
 
 ## Python first
 
@@ -32,7 +46,7 @@ The local CLI writes two separate artifacts: a **masked copy for review** and an
 
 ### Install and try with synthetic files
 
-Clone or extract this repository, keeping `.codex/` and `.agents/`. Use CPython 3.12 for the tested configuration and install [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0) from a trusted source, placing `age` and `age-keygen` (on Windows, the `.exe` binaries) on PATH. Install the pinned Excel dependency before any file processing. Verify installation with `age --version`. Start with synthetic files, not business data.
+Clone or extract this repository. Keep `.codex/` and `.agents/` only if you plan to try the optional adapters. Use CPython 3.12 for the tested configuration and install [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0) from a trusted source, placing `age` and `age-keygen` (on Windows, the `.exe` binaries) on PATH. Install the pinned Excel dependency before any file processing. Verify installation with `age --version`. Start with synthetic files, not business data.
 
 **New recovery environment:** use `--encrypt-identity` in an interactive local terminal only if no recovery key exists. Do not replace an existing key. Audit logging is optional. Skip creating an existing approved audit directory; omit both the audit setup and `--restore-audit-dir` if not logging. See [protected local recovery setup](protected-local-restore.ko.md).
 
@@ -68,7 +82,7 @@ python3.12 scripts/privacy.py restore ./review-001/masked.xlsx /private/vault/JO
 
 - Generate the pair once on the authorized recovery account. `recipient.agepub` is the public key: it encrypts the recovery file and can be placed on the masking account after verifying its origin. `identity.agekey.age` (legacy unencrypted format: `identity.agekey`) is the private key: keep it only in the authorized recovery environment. Never share it with the recovery file. Losing it makes existing recovery files unrecoverable; if needed, back it up separately under restricted access.
 - The default key directory is `%LOCALAPPDATA%\financial-privacy` on Windows, or `$XDG_CONFIG_HOME/financial-privacy/` (otherwise `~/.config/financial-privacy/`) on Linux. Windows verifies user-only access on the recovery key. Running two agents or two commands under the same account does not separate OS permissions.
-- For Excel, **the recovery file contains an encrypted copy of the entire original workbook**, not just a handful of values. Treat it as confidential as the original. Restore requires the exact, unchanged masked artifact and its corresponding encrypted file plus the private key. An edited or re-saved copy, including AI-generated revisions, cannot be used for restoration. Outputs do not overwrite existing files. Encryption and hash checks do not establish who created the pair; restore only files from a trusted handoff.
+- By default for XLSX, **the recovery file contains an encrypted copy of the entire original workbook**, not just a handful of values. For a workflow that restores edited results only, `mask --xlsx-result-only` omits that original-workbook copy; it cannot restore the original file. Treat it as confidential as the original. Restore requires the exact, unchanged masked artifact and its corresponding encrypted file plus the private key. An edited or re-saved copy, including AI-generated revisions, cannot be used for restoration. Outputs do not overwrite existing files. Encryption and hash checks do not establish who created the pair; restore only files from a trusted handoff.
 
 ### Scope and verification
 
