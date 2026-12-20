@@ -1,6 +1,31 @@
 # Financial Privacy Skills · 금융정보 가리기·복원
 
-[설치·첫 시험·작업별 예시 프롬프트](docs/quickstart.ko.md) · [복원 PC 표준 설정: 암호화 개인키와 로컬 복원 기록](docs/protected-local-restore.ko.md)
+AI에 보내기 전에 내 PC에서 금융·개인정보를 가리고, 작업 후 필요한 값을 로컬에서 되돌리는 오픈소스 Python 도구입니다. 가린 사본과 암호화한 복원표는 따로 보관합니다. 설치 후 기본 명령에는 AI 로그인이나 API 키가 필요하지 않습니다. Windows x64와 Linux에서 로컬 CLI를 검증했습니다.
+
+한국어 | [English](docs/README.en.md) | [日本語](docs/README.ja.md)
+
+**[v1.3.0 다운로드](https://github.com/pineful/financial-privacy-skills/releases/tag/v1.3.0)** · [설치와 첫 파일 처리](docs/quickstart.ko.md) · [Windows 네이티브 설치](docs/windows-native.ko.md) · [변경 기록](CHANGELOG.md) · [MIT 라이선스](LICENSE)
+
+## 처음이라면: 실제 자료 없이 먼저 실행
+
+릴리스의 **Source code (zip)**을 풀고, 터미널에서 `scripts` 폴더가 들어 있는 저장소 루트로 이동하세요. Python 3.12가 있다면 아래 명령에 쓸 별도 패키지나 키는 필요 없습니다. Windows에서는 `python` 대신 `py -3.12`를 사용할 수 있습니다.
+
+```bash
+python scripts/demo.py mask --lang ko
+```
+
+`REVIEW_REQUIRED`와 합성 업무 상태가 나오면 첫 실행에 성공한 것입니다. 아무 파일도 읽거나 가리지 않는 내장 예제입니다. 실제 TXT·Excel을 가리고 복원하려면 [설치와 첫 파일 처리](docs/quickstart.ko.md)에서 `age` 설치와 키 준비를 진행하세요.
+
+| 하고 싶은 일 | 시작할 곳 |
+|---|---|
+| AI에 입력하기 전 프롬프트나 파일 가리기 | [프롬프트·파일 가리기와 원본 복원](docs/quickstart.ko.md) |
+| 업무 날짜를 유지하며 Excel 처리 | 지원되는 원본 XLSX를 붙여 넣지 말고 [로컬 파일로 가리기](docs/reversible-files.ko.md) |
+| Excel 파일을 열 이름으로 결합 | [모델 없이 로컬에서 결합](docs/quickstart.ko.md#b-excel을-합치는-등-모델이-필요-없는-작업) |
+| AI 가공 결과의 토큰만 되돌리기 | [결과 복원 계획·승인](docs/cloud-result-local-restore.ko.md) |
+
+**v1.3.0의 핵심:** 붙여 넣은 생년월일 표가 쪽 표시나 빈 줄로 끊겨도 날짜 보호를 계속합니다. 원본 XLSX는 셀 경계가 보존되므로 지원되는 형식에서 별개 업무 날짜를 살릴 수 있습니다. [릴리스 검증 결과](https://github.com/pineful/financial-privacy-skills/actions/runs/50570863867)
+
+> **가려진 결과는 전송 허가가 아닙니다.** 실제 자료는 동기화되지 않는 내 PC 폴더에 두고, 전송할 결과를 사람이 확인하세요. 원본·개인키·복원표는 보내지 않습니다. 외부 전송을 자동으로 하지 않으며 탐지 누락은 남을 수 있습니다.
 
 ## 기본 실행: Python으로 처리
 
@@ -38,8 +63,6 @@ python scripts/privacy.py restore MASKED MAPPING --output OUTPUT --confirm-local
 [피드백별 릴리스 테스트 체크리스트](evaluation/ci/release-checklist.ko.md)에서 합격 기준과 검증 범위를 확인하세요. 주소 예외는 [로컬 TXT 검토본](docs/practical-release-gate.ko.md#주소-예외-로컬-txt-검토본-전용)에만 적용됩니다.
 
 열 결합·정렬·텍스트 추출은 로컬에서 처리합니다. 외부 처리용 후보는 고정 서식의 두 허용값 또는 셀 내용이 없는 행 ID만 만들며 자동 전송하지 않습니다. 일반 가리기 결과는 로컬 검토본이며 안전한 전송을 보장하지 않습니다. 가공 결과 복원은 기본적으로 토큰·필수 행 누락을 보류합니다. [의도적 제외를 별도로 검토한 경우](docs/cloud-result-local-restore.ko.md#행이나-열을-의도적으로-제외한-결과-복원)에는 남은 토큰만 복원합니다. [실행 방법과 검증 범위](docs/practical-release-gate.ko.md).
-
-한국어 | [English](docs/README.en.md) | [日本語](docs/README.ja.md)
 
 > **필수: 외부 전송 전에 사람이 최종 검사하십시오.** 이 프로젝트는 가능한 범위에서만 중요정보를 가립니다. 처리되지 않은 정보가 본문, 첨부, 이미지, 숨은 데이터 또는 로그에 남아 전송될 수 있습니다. 자동 통과나 민감정보 0건은 안전·법규 준수·전송 승인을 보장하지 않습니다. 제공자는 법이 허용하는 범위에서 결과, 이용 또는 미처리 정보로 인해 발생한 손해에 책임을 지지 않습니다. 소프트웨어는 보증 없이 있는 그대로 제공됩니다. 데모에는 실제 고객정보나 회사 자료를 넣지 마십시오.
 
@@ -94,7 +117,7 @@ python scripts/privacy.py mask INPUT.xlsx --output-dir REVIEW_DIR --review-note-
 | 일본어 OCR | [별도 로컬 미리보기](docs/japanese-ocr.ko.md): 인쇄체 가로·세로 PNG와 1쪽 PDF의 고정 필드 두 개만 검사 |
 | 기타 언어, 자유문 전체와 실제 금융자료 | 미검증. 미지원 언어는 우회 처리하지 말고 검토 보류 |
 
-새 언어는 지역별 식별자·글쓰기 관행을 정하고 합성 정답 자료에서 미탐·오탐·송신 범위를 검증한 뒤 지원으로 표시하십시오. [See the security guide](SECURITY.md) · [MIT license](LICENSE).
+새 언어는 지역별 식별자·글쓰기 관행을 정하고 합성 정답 자료에서 미탐·오탐·송신 범위를 검증한 뒤 지원으로 표시하십시오. [보안 안내와 제보 경로](SECURITY.md) · [MIT 라이선스](LICENSE).
 
 ## 자주 쓰는 문서 형식과 한국어 자유문 검토
 
@@ -112,7 +135,7 @@ python scripts/privacy.py mask INPUT.xlsx --output-dir REVIEW_DIR --review-note-
 
 검사 통과는 외부 전송 승인이나 배포 안전 판정이 아닙니다. 별도 레거시 미리보기 검사에서 허용한 합성 원문 6건은 알려진 미탐을 재현합니다. 내부거래 식별값처럼 규칙에 없는 값은 미리보기에 남을 수 있으므로 레거시 미리보기를 전송용으로 사용하지 마세요. 일본어 세로 OCR의 정상 12건 중 5건 보류는 현 검사의 허용 한계입니다. 자동화에서 보류된 입력은 사람이 원본과 대조해야 합니다.
 
-### 기본 가역 파일 마스킹 (새 경로)
+### 가역 파일 마스킹의 기본 경로
 
 지원되는 UTF-8 문서와 단순 Excel(.xlsx)의 기본 파일 경로는 `scripts/privacy.py mask`입니다. 가린 사본과 파일별 암호화 변환표를 함께 만들며, 별도로 요청한 복원은 승인된 로컬 장치에서만 실행합니다. [설치, 자동 키 보관 및 기존 비가역 기능과의 차이](docs/reversible-files.ko.md).
 
