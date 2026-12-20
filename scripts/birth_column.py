@@ -160,38 +160,23 @@ def _protected_dates(row, at):
                 yield at + offset + match.start('tok'), at + offset + match.end('tok'), number
 
 
-def _column_cells(row, tables, width, at, malformed=False):
-    """Retain non-birth dates only on rows with strong column evidence.
+def _column_cells(row, tables, width, at):
+    """Keep positional hints for pairing, never as permission to send a date.
 
-    A placeholder establishes no alignment, even when the width matches.
-    Treat all date candidates on such a row as mandatory masks. The local
-    reviewer and final dispatch must not promote them based on shape alone.
-    A bare date is a sanity check rather than proof of the original layout.
+    Pasted text cannot distinguish a genuine business date from a shifted
+    birth date, even when the field count, quoting and dates all look valid.
+    Mask each candidate without resolving two-digit years or guessing order.
     """
     while len(row) > width and not row[-1][1].strip(' \t\u00a0\u3000' + IGNORABLE):
         row = row[:-1]
-    if malformed or len(row) != width:
-        return [], list(_protected_dates(row, at))
-
-    aligned, regular = [], True
-    for table in tables:
-        offset, part = row[table]
-        field = part.strip(' \t\u00a0\u3000' + IGNORABLE)
-        if MASKED_CELL.fullmatch(field):
-            continue
-        dates = _cells(part, at + offset)
-        aligned.extend(dates)
-        # An exactly covered span excludes a name, marker, or note. This
-        # also keeps a masked span with a surrounding note conservative.
-        regular &= (len(dates) == 1
-                    and part[dates[0][0] - at - offset:dates[0][1] - at - offset]
-                    .strip(' \t\u00a0\u3000' + IGNORABLE) == field)
-    if not regular:
-        # Keep the birth spans for pairing, and never lose a known birth
-        # span if its form is broader than the embedded-date matcher.
-        protected = sorted(set(aligned) | set(_protected_dates(row, at)))
-        return aligned, protected
-    return aligned, aligned
+    aligned = []
+    if len(row) == width:
+        for table in tables:
+            offset, part = row[table]
+            if not MASKED_CELL.fullmatch(part.strip(' \t\u00a0\u3000' + IGNORABLE)):
+                aligned.extend(_cells(part, at + offset))
+    protected = sorted(set(aligned) | set(_protected_dates(row, at)))
+    return aligned, protected
 
 
 def birth_cells(text):
@@ -232,13 +217,15 @@ def birth_scan(text):
             if row is not None:
                 if delim == '|' and TABLE_RULE.fullmatch(body):
                     continue
-                found, unclear = _column_cells(
-                    row, table, width, at,
-                    malformed=delim == ',' and '"' in body and _csv_cells(body) is None)
-                if not (gap and not found and not unclear):
+                found, protected = _column_cells(row, table, width, at)
+                # A previously masked row still belongs to the table.
+                # Otherwise a blank line followed by a fully masked row
+                # could exempt a later raw date at the dispatch boundary.
+                masked_row = gap and any(MASKED_CELL.search(part) for _, part in row)
+                if not gap or found or protected or masked_row:
                     gap = 0
                     spans.extend(found)
-                    review.extend(unclear)
+                    review.extend(protected)
                     continue
                 # After an empty line, a row without a date in the column
                 # starts something else, such as the next table's header.

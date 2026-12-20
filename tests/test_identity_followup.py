@@ -4,6 +4,7 @@ import hashlib
 from io import BytesIO
 from pathlib import Path
 import re
+import random
 import subprocess
 import time
 from statistics import median
@@ -233,24 +234,97 @@ class IdentityFollowupTest(unittest.TestCase):
                              full_input_byte_limit=MAX_BYTES)
                     self.assertEqual(received, [handoff.outbound])
 
-    def test_verified_csv_boundaries_preserve_only_the_business_date_at_dispatch(self):
-        raw = ('성명,생년월일,접수일,메모\n'
-               '가,670114,251127,서울 강남 첫 방문 상담 완료 후 재방문 예정\n'
-               '나,미기재,251128,"서울, 상담"\n'
-               '다,780216,251129,"강남, 재방문"').encode()
-        masked, mapping = make_mask(raw, '.txt', None, prompt=True)
-        payload = json.dumps({'destination': DEST, 'prompt': masked.decode(), 'books': []},
-                             ensure_ascii=False).encode()
-        digest = hashlib.sha256(payload).hexdigest()
-        received = []
-        dispatch(Handoff(payload, digest), digest, DEST, received.append, full_input_byte_limit=MAX_BYTES)
-        self.assertEqual(len(received), 1)
-        visible = TOKEN_TEXT.sub(' ', json.loads(received[0])['prompt'])
-        self.assertNotIn('251128', visible)  # Missing birth field cannot confirm alignment.
-        self.assertIn('251129', visible)
-        self.assertNotIn('670114', visible)
-        self.assertNotIn('780216', visible)
-        self.assertEqual(restore_bytes(masked, mapping), raw)
+    def test_date_shaped_shift_cannot_escape_a_pasted_birth_table(self):
+        # The serialization has lost provenance. These rows may have valid
+        # alignment, or a separator in the memo and a missing field.
+        cases = (
+            (',', '재방문', '251127', '780216'),
+            (',', '재방문', '251127', '590216'),
+            (',', '재방문', '251127', '1959-02-16'),
+            (',', '재방문', '251127', '251129'),
+            (',', '"재방문" 상담', '451127', '780216'),
+            (',', '"재방문, 확인"', '780216', '251128'),
+            (',', '보험 가입', '251127', '251126'),
+            ('\t', '재방문', '251127', '780216'),
+            ('|', '재방문', '251127', '780216'),
+        )
+        for delim, memo, expected_birth, other in cases:
+            for eol in ('\n', '\r\n', '\r'):
+                with self.subTest(delim=delim, memo=memo, other=other, eol=eol):
+                    header = delim.join(('메모', '생년월일', '접수일'))
+                    row = delim.join((memo, expected_birth, other))
+                    first = delim.join(('첫 방문 상담을 마친 뒤 서류 확인 후 재방문 예정', '670114', '251101'))
+                    raw = eol.join((header, first, row)).encode()
+                    copy, mapping = make_mask(raw, '.txt', None, prompt=True)
+                    visible = TOKEN_BYTES.sub(b' ', copy)
+                    for value in (expected_birth, other):
+                        self.assertNotIn(value.encode(), visible)
+                    self.assertEqual(restore_bytes(copy, mapping), raw)
+                    plan = make_mask(raw, '.txt', None, prompt=True, identity_review=
+                                     IdentityPairReview(raw, {}, None, None, preview=True))
+                    self.assertEqual(plan['locations'], [])
+                    for a, b in ((expected_birth, other), (other, expected_birth)):
+                        half = eol.join((header, first.replace('670114', '가림').replace('251101', '가림'),
+                                         row.replace(a, '가림')))
+                        payload = json.dumps({'destination': DEST, 'prompt': half, 'books': []},
+                                             ensure_ascii=False).encode()
+                        digest = hashlib.sha256(payload).hexdigest()
+                        packet = Handoff(payload, digest)
+                        with self.assertRaises(ValueError, msg=b):
+                            dispatch(packet, digest, DEST, lambda _: self.fail('raw date dispatched'),
+                                     full_input_byte_limit=MAX_BYTES,
+                                     reviewed_identity=review_identity_spans(packet))
+                    payload = json.dumps({'destination': DEST, 'prompt': copy.decode(), 'books': []},
+                                         ensure_ascii=False).encode()
+                    digest = hashlib.sha256(payload).hexdigest()
+                    sent = []
+                    dispatch(Handoff(payload, digest), digest, DEST, sent.append,
+                             full_input_byte_limit=MAX_BYTES)
+                    self.assertEqual(len(sent), 1)
+
+    def test_generated_date_order_is_not_an_alignment_signal(self):
+        rng = random.Random(4601)
+        for i in range(300):
+            year = rng.randint(1940, 2020)
+            month, day = rng.randint(1, 12), rng.randint(1, 28)
+            short = f'{year % 100:02}{month:02}{day:02}'
+            birth = (f'{year}{month:02}{day:02}' if i % 4 == 0 else
+                     f'{year}-{month:02}-{day:02}' if i % 4 == 1 else short)
+            memo = ('351127', '401127', '251127', '491127')[i % 4]
+            delim = (',', '\t', '|')[i % 3]
+            raw = '\r\n'.join((delim.join(('메모', '생년월일', '접수일')),
+                               delim.join(('재방문', memo, birth)))).encode()
+            with self.subTest(case=i):
+                copy, mapping = make_mask(raw, '.txt', None, prompt=True)
+                visible = TOKEN_BYTES.sub(b' ', copy)
+                self.assertNotIn(birth.encode(), visible)
+                self.assertNotIn(memo.encode(), visible)
+                self.assertEqual(restore_bytes(copy, mapping), raw)
+
+    def test_masked_row_after_gap_keeps_later_rows_in_birth_table(self):
+        token = 'ZPRIV2_' + 'a' * 32 + '_' + 'b' * 32 + '_END'
+        for delim in (',', '\t'):
+            rows = (delim.join(('메모', '생년월일', '접수일')),
+                    delim.join(('첫 번째 행', token, token)), '',
+                    delim.join(('다음 행', token, token)),
+                    delim.join(('이어지는 행', token, '780216')))
+            prompt = '\r\n'.join(rows)
+            payload = json.dumps({'destination': DEST, 'prompt': prompt, 'books': []},
+                                 ensure_ascii=False).encode()
+            digest = hashlib.sha256(payload).hexdigest()
+            packet = Handoff(payload, digest)
+            with self.subTest(delim=repr(delim)), self.assertRaises(ValueError):
+                dispatch(packet, digest, DEST, lambda _: self.fail('raw date dispatched'),
+                         full_input_byte_limit=MAX_BYTES, reviewed_identity=review_identity_spans(packet))
+
+    def test_broken_csv_quotes_do_not_end_birth_table(self):
+        header = '메모,생년월일,접수일'
+        raw = (header + '\n"재방문" 상담,451127,780216\n확인,670114,251128').encode()
+        copy, mapping = make_mask(raw, '.txt', None, prompt=True)
+        visible = TOKEN_BYTES.sub(b' ', copy)
+        for value in (b'451127', b'780216', b'670114', b'251128'):
+            self.assertNotIn(value, visible)
+        self.assertEqual(restore_bytes(copy, mapping), raw)
 
     def test_rows_that_hide_a_moved_field_protect_every_date(self):
         # A memo comma offset by a missing field keeps the width; a missing
@@ -277,7 +351,7 @@ class IdentityFollowupTest(unittest.TestCase):
                     offsets = {(p['line'], p['column']) for p in plan['cannot_keep']}
                     self.assertIn((3, rows[-1].index('780216') + 1), offsets)
 
-    def test_trailing_delimiters_keep_only_aligned_business_dates(self):
+    def test_trailing_delimiters_do_not_prove_column_alignment(self):
         cases = (
             (('성명,생년월일,접수일', '가,670114,251127', '나,780216,251128,', '다,690408,251129,'),
              ('780216', '690408')),
@@ -290,7 +364,7 @@ class IdentityFollowupTest(unittest.TestCase):
                 masked, mapping = make_mask(raw, '.txt', None, prompt=True)
                 safe = TOKEN_BYTES.sub(b' ', masked)
                 for value in ('251128', '251129'):
-                    self.assertIn(value.encode(), safe)
+                    self.assertNotIn(value.encode(), safe)
                 for value in births + ('670114',):
                     self.assertNotIn(value.encode(), safe)
                 self.assertEqual(restore_bytes(masked, mapping), raw)
@@ -358,7 +432,7 @@ class IdentityFollowupTest(unittest.TestCase):
              '780216', ('780216',), ()),
             ('성명,본인 생년월일,접수일,가족 생년월일',
              '가,670114,251127,670115', '나,780216,251128,690408',
-             ('780216', '690408'), ('251128',)),
+             ('780216', '690408', '251128'), ()),
         )
         for header, regular, row, protected, allowed in cases:
             with self.subTest(row=row):
@@ -388,14 +462,15 @@ class IdentityFollowupTest(unittest.TestCase):
                     self.assertIn(value, visible)
                 self.assertEqual(restore_bytes(masked, mapping), raw)
 
-    def test_quoted_csv_comma_needs_no_review(self):
-        # A quoted memo comma does not move the column, so nothing is unclear.
+    def test_quoted_csv_comma_does_not_authorize_dates(self):
+        # Valid quotes do not establish provenance for a pasted row.
         raw = ('메모,생년월일,접수일\n"서울, 251127 상담",670114,251128\n'
                '"강남, 251127 재방문",780216,251129').encode()
         masked, mapping = make_mask(raw, ".txt", None, prompt=True)
         visible = TOKEN_BYTES.sub(b" ", masked)
         self.assertNotIn(b"780216", visible)
-        self.assertIn(b"251129", visible)
+        self.assertNotIn(b"251129", visible)
+        self.assertNotIn(b"251127", visible)
         self.assertEqual(restore_bytes(masked, mapping), raw)
         preview = IdentityPairReview(raw, {}, None, None, preview=True)
         plan = make_mask(raw, ".txt", None, prompt=True, identity_review=preview)
