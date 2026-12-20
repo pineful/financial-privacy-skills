@@ -326,6 +326,91 @@ class IdentityFollowupTest(unittest.TestCase):
             self.assertNotIn(value, visible)
         self.assertEqual(restore_bytes(copy, mapping), raw)
 
+    def test_interrupted_birth_tables_and_separate_business_tables(self):
+        rng = random.Random(4702)
+        breaks = ('-- 2쪽 --', '(계속)', '합계 3건', '=== 2/3 ===', '-- 251201 출력 --',
+                  '', '\n', '\n\n', '안내', 'continued on next page')
+        for i in range(300):
+            delim = (',', '\t', '|')[i % 3]
+            eol = ('\n', '\r\n', '\r')[(i // 3) % 3]
+            def row(*cells):
+                return ('|' + '|'.join(cells) + '|') if delim == '|' else delim.join(cells)
+
+            year = rng.randint(1940, 2020)
+            birth = f'{year}{rng.randint(1, 12):02}{rng.randint(1, 28):02}'
+            pause = breaks[i % len(breaks)].replace('\n', eol)
+            rows = (row('성명', '생년월일', '접수일'), row('합성 첫 행', '670114', '251127'),
+                    pause, row('보류', '미상', ''), row('합성 다음 행', birth, '251128'),
+                    '업무 일정은 다음과 같습니다.', row('업무', '담당', '처리일'),
+                    row('정산', '담당 가', '251130'))
+            prompt = eol.join(rows)
+            protected = {(a, b) for a, b, _ in birth_scan(prompt)[1]}
+            with self.subTest(case=i, delim=repr(delim)):
+                a = prompt.index(birth)
+                self.assertIn((a, a + len(birth)), protected)
+                a = prompt.rindex('251130')
+                self.assertNotIn((a, a + 6), protected)
+                raw = prompt.encode()
+                masked, mapping = make_mask(raw, '.txt', None, prompt=True)
+                visible = TOKEN_BYTES.sub(b' ', masked)
+                self.assertNotIn(birth.encode(), visible)
+                self.assertIn(b'251130', visible)
+                self.assertEqual(restore_bytes(masked, mapping), raw)
+                if i < 9:
+                    self._assert_no_raw_table_delivery(prompt.replace('670114', '가림').replace(
+                        '251127', '가림'), masked.decode())
+
+    def _assert_no_raw_table_delivery(self, unsafe, masked):
+        def handoff(prompt):
+            payload = json.dumps({'destination': DEST, 'prompt': prompt, 'books': []},
+                                 ensure_ascii=False).encode()
+            return Handoff(payload, hashlib.sha256(payload).hexdigest())
+        sent = []
+        unsafe = handoff(unsafe)
+        with self.assertRaises(ValueError):
+            dispatch(unsafe, unsafe.approval_digest, DEST, sent.append, full_input_byte_limit=MAX_BYTES,
+                     reviewed_identity=review_identity_spans(unsafe))
+        self.assertEqual(sent, [])
+        safe = handoff(masked)
+        dispatch(safe, safe.approval_digest, DEST, sent.append, full_input_byte_limit=MAX_BYTES)
+        self.assertEqual(sent, [safe.outbound])
+
+    def test_quoted_note_cannot_start_a_new_business_table(self):
+        raw = ('메모,생년월일,접수일\r\n'
+               '"여러 줄 ""인용""\r\n지점,접수일\r\n다음 줄 메모",670114,251127\r\n'
+               '-- 2쪽 --\r\n후속 행,780216,251128\r\n'
+               '지점,접수일\r\n강남,251130').encode()
+        masked, mapping = make_mask(raw, '.txt', None, prompt=True)
+        visible = TOKEN_BYTES.sub(b' ', masked)
+        for date in (b'670114', b'780216', b'251127', b'251128'):
+            self.assertNotIn(date, visible)
+        self.assertIn(b'251130', visible)
+        self.assertEqual(restore_bytes(masked, mapping), raw)
+        self._assert_no_raw_table_delivery(raw.decode().replace('670114', '가림'), masked.decode())
+
+    def test_native_xlsx_keeps_cell_boundaries_for_business_dates(self):
+        books = (
+            ('서울, 상담', '780216', '251130'),
+            ('서울, 상담', '미상', '251130'),
+            ('서울, 상담', None, '251130'),
+            ('메모, 251127 확인', '1978-02-16', '2027-11-30'),
+            ('메모, 251127 확인', '780216', '2035-11-30'),
+        )
+        for memo, birth, business in books:
+            with self.subTest(birth=birth, business=business):
+                wb = Workbook()
+                wb.active.append(['메모', '생년월일', '만기일'])
+                wb.active.append([memo, birth, business])
+                raw_file = BytesIO()
+                wb.save(raw_file)
+                raw = raw_file.getvalue()
+                masked, mapping = make_xlsx_mask(raw, 'columns')
+                sheet = load_workbook(BytesIO(masked)).active
+                self.assertEqual(sheet['C2'].value, business)
+                if birth and birth != '미상':
+                    self.assertNotEqual(sheet['B2'].value, birth)
+                self.assertEqual(restore_workbook(masked, mapping), raw)
+
     def test_rows_that_hide_a_moved_field_protect_every_date(self):
         # A memo comma offset by a missing field keeps the width; a missing
         # leading field moves the date left. Neither row shows its layout.

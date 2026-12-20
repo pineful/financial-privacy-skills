@@ -146,6 +146,58 @@ def _header_column(body):
     return None
 
 
+# A page separator or a date-free data row is not evidence of a new table.
+# Exit only at a new, explicit business schema with a named business-date
+# column. Unknown schemas stay protected instead of guessing row ownership.
+_BUSINESS_DATE_HEADER = re.compile(
+    r'(?:접수|처리|신청|가입|계약|등록|거래|승인|입금|납부|납기|만기|결제|정산|업무|'
+    r'발급|고지|기준|출고|입고|배송|완료|검수|상담|시작|종료|예정|작성|수정|생성)(?:일|일자|날짜)'
+    r'|(?:receipt|received|processing|application|registration|transaction|payment|settlement|'
+    r'maturity|due|business|start|end|created|updated)date', re.I)
+_BUSINESS_FIELDS = frozenset((
+    '업무', '업무명', '담당', '담당자', '지점', '지점명', '부서', '부서명', '번호',
+    '순번', '구분', '항목', '항목명', '내용', '업무내용', '상태', '성명', '이름', '고객명',
+    '메모', '비고', '상품', '상품명', '건수', '수량', '금액', '거래번호', '계약번호', '접수번호',
+    'task', 'owner', 'branch', 'department', 'item', 'status', 'name', 'note', 'memo',
+    'description', 'product', 'amount', 'count', 'reference', 'row', 'id',
+))
+
+
+def _business_header(body):
+    for sep in TABLE_DELIMS:
+        row = _table_cells(body, sep)
+        if not row or len(row) < 2:
+            continue
+        labels = [''.join(part.translate(_DROP_IGNORABLE).split()).casefold()
+                  for _, part in row]
+        dates = [_BUSINESS_DATE_HEADER.fullmatch(label) is not None for label in labels]
+        if any(dates) and all(date or label in _BUSINESS_FIELDS
+                              for label, date in zip(labels, dates)):
+            return True
+    return False
+
+
+def _csv_quote_continues(body, quoted):
+    """Track physical lines in a quoted field; don't accept inner headers."""
+    if not quoted and '"' not in body:
+        return False
+    field_start, pos = not quoted, 0
+    while pos < len(body):
+        char = body[pos]
+        if quoted:
+            if char == '"':
+                if body[pos + 1:pos + 2] == '"':
+                    pos += 2
+                    continue
+                quoted = False
+        elif char == ',':
+            field_start = True
+        elif field_start and char not in ' \t\u00a0\u3000' + IGNORABLE:
+            quoted, field_start = char == '"', False
+        pos += 1
+    return quoted
+
+
 _DATE_IN_CELL = re.compile(r'(?<!\d)' + DOB_TOKEN + r'(?!' + IGN + r'*\d)')
 
 
@@ -196,46 +248,43 @@ def birth_scan(text):
     bare = False
     table = None
     delim = '|'
-    gap = 0
+    quoted = False
     width = 0
     for line in re.finditer(r'[^\r\n]*(?:\r\n|\r|\n|$)', text):
         if not line.group():
             break
         body = re.sub(r'(?:\r\n|\r|\n)$', '', line.group())
         at = line.start()
-        if table is not None and delim != '|' and not body.strip():
-            # One empty line inside a pasted CSV or tab table keeps the column.
-            gap += 1
-            if gap <= 1:
-                continue
-            table = None
-        if table is not None:
-            row = _table_cells(body, delim)
-            if row is None and delim != '|' and _cells(body, at):
-                # A collapsed one-field row can still carry the birth date.
-                row = [(0, body)]
-            if row is not None:
-                if delim == '|' and TABLE_RULE.fullmatch(body):
-                    continue
-                found, protected = _column_cells(row, table, width, at)
-                # A previously masked row still belongs to the table.
-                # Otherwise a blank line followed by a fully masked row
-                # could exempt a later raw date at the dispatch boundary.
-                masked_row = gap and any(MASKED_CELL.search(part) for _, part in row)
-                if not gap or found or protected or masked_row:
-                    gap = 0
-                    spans.extend(found)
-                    review.extend(protected)
-                    continue
-                # After an empty line, a row without a date in the column
-                # starts something else, such as the next table's header.
-            table = None
-        found_header = _header_column(body)
+        found_header = _header_column(body) if not quoted else None
         if found_header:
             delim, table, width = found_header
-            gap = 0
-            header, run, allowed, cells, bare = True, 0, 1, 0, False
+            quoted = False
+            header, run, allowed, cells, bare = False, 0, 1, 0, False
             continue
+        if table is not None:
+            if not quoted and _business_header(body):
+                table = None
+                continue
+            if not quoted and DOB_HEADER.fullmatch(body):
+                table = None
+            else:
+                if delim == ',':
+                    quoted = _csv_quote_continues(body, quoted)
+                row = _table_cells(body, delim)
+                if row is None and _cells(body, at):
+                    # A collapsed one-field row can still carry a birth date.
+                    row = [(0, body)]
+                if row is not None and not (delim == '|' and TABLE_RULE.fullmatch(body)):
+                    found, protected = _column_cells(row, table, width, at)
+                    spans.extend(found)
+                    review.extend(protected)
+                elif row is None and (quoted or any(sep in body for sep in TABLE_DELIMS)):
+                    # Changed delimiter or quoted continuation: scan the text
+                    # for dates without relying on a column position.
+                    review.extend(_protected_dates([(0, body)], at))
+                # Blank lines, page labels and date-free rows never authorize
+                # a later raw date. Only positive evidence changes scope.
+                continue
         if DOB_HEADER.fullmatch(body):
             header, run, allowed, cells, bare = True, 0, 1, 0, False
             continue

@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
+
+- Keep pasted birth-date tables protected across blank lines, page markers, subtotals, and quoted line breaks. Do not release dates after date-free filler rows; separate only explicitly recognized business-table headers. Added regression cases at both local masking and outbound checks.
+- Document the native XLSX route for preserving independently identified business dates in supported workbooks.
 
 - Separate explicitly owned dates and business numbers from nearby split-ID candidates when both fields and their separator are clear. Added local, source-bound, per-pair review for TXT/Markdown, prompts and XLSX. Hard identity checks and the independent outbound guard remain in force; ellipsis-separated groups no longer evade the shared scan.
 
