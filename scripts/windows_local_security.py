@@ -135,10 +135,14 @@ def _owner_sid():
         close(token)
 
 
-def _existing(path):
+def _existing(path, *, report_missing=False):
     p = require_local(path)
     try:
         st = p.lstat()
+    except FileNotFoundError:
+        if report_missing:
+            raise
+        raise ValueError(_HOLD) from None
     except OSError:
         raise ValueError(_HOLD) from None
     is_dir = stat.S_ISDIR(st.st_mode)
@@ -191,9 +195,9 @@ class _AceHeader(C.Structure):
     _fields_ = [("kind", C.c_ubyte), ("flags", C.c_ubyte), ("size", C.c_ushort), ("mask", _D)]
 
 
-def check_private(path):
+def check_private(path, *, report_missing=False):
     """Require owner=current token SID and a protected user-only NTFS DACL."""
-    p, directory = _existing(path)
+    p, directory = _existing(path, report_missing=report_missing)
     local_free = _win("kernel32.LocalFree", _P, _P)
     get_info = _win("advapi32.GetNamedSecurityInfoW", _D, W.LPCWSTR, C.c_int, _D,
                     C.POINTER(_P), C.POINTER(_P), C.POINTER(_P), C.POINTER(_P), C.POINTER(_P))

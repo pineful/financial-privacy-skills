@@ -20,6 +20,10 @@ Keep merge, sort and extraction local. For an approved external step, prepare on
 
 > **Manually review the exact file before any external transfer.** Masking is best-effort. Sensitive information can remain in visible content, filenames, attachments, images, hidden data, or logs. Neither a passing test nor finding zero candidates proves safety, compliance, or authorization. To the extent permitted by law, the software is provided as is, without warranty, and the providers are not responsible for use, omissions, or resulting damages. Never put real customer information into the synthetic demos.
 
+The local split-ID check can hold a nearby six-digit date-shaped component paired with a plausible seven-digit component even without a known label. It does not join values across worksheets, cells, unrelated sections, or long gaps, and does not guarantee detection of isolated components or private reference codes. Review the exact proposed export locally. Six deliberate legacy-preview cases document a real blind spot for unfamiliar internal identifiers; that preview is not an export surface. The Japanese vertical OCR regression allows up to five held cases out of twelve valid inputs. A hold calls for human review, and neither threshold proves release safety.
+
+A six-digit date near a seven-digit identifier is not automatically cleared by field labels, because an ID can be pasted into those fields. Distinct owners can make reverse-order pairs, adjacent rows and labeled unitless amounts or counts eligible for local review, but ID/split cues rule out keeping them. For business dates, YYYY-MM-DD helps distinguish a date whose explicit century is incompatible with the second half. It does not exempt compatible pairs or clear birth/identity clues. Use `review-identity-pairs INPUT` (add `--prompt` for a prompt) locally on TXT, Markdown or XLSX. Re-run masking with the same options, `--identity-pair-review-digest DIGEST` and one `--confirm-business-pair-at N` or `--mask-identity-pair-at N` per displayed candidate. Unresolved, changed or duplicate decisions block output. `cannot_keep` identifies candidates requiring local redaction. Keep decisions affect only the local review copy, never authorize external AI delivery, and do not mean business numbers are safe to disclose.
+
 Check the encrypted map before restoring: `python scripts/reversible_file.py check-pair MASKED MAPPING`. Prints only readiness/counts, never original data.
 
 ## Reversible masking on your own computer
@@ -30,6 +34,8 @@ The local CLI writes two separate artifacts: a **masked copy for review** and an
 
 Clone or extract this repository, keeping `.codex/` and `.agents/`. Use CPython 3.12 for the tested configuration and install [age 1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0) from a trusted source, placing `age` and `age-keygen` (on Windows, the `.exe` binaries) on PATH. Install the pinned Excel dependency before any file processing. Verify installation with `age --version`. Start with synthetic files, not business data.
 
+**New recovery environment:** use `--encrypt-identity` in an interactive local terminal only if no recovery key exists. Do not replace an existing key. Audit logging is optional. Skip creating an existing approved audit directory; omit both the audit setup and `--restore-audit-dir` if not logging. See [protected local recovery setup](protected-local-restore.ko.md).
+
 **Windows (PowerShell, native CPython x64, local NTFS):** neither WSL2 nor Excel is required by the CLI. Use absolute paths on a local, non-synced drive. In these examples `C:\LocalWork` already exists, and `review-001` and `restored.xlsx` do not.
 
 ```powershell
@@ -38,9 +44,11 @@ $env:PRIVACY_NATIVE_REQUIRE_AGE = '1'
 py -3.12 -m unittest discover -s tests -p 'test_windows_local_security.py' -v
 py -3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-py -3.12 scripts/privacy.py setup-local-keys
+py -3.12 scripts/privacy.py setup-local-keys --encrypt-identity
+$audit = Join-Path $env:LOCALAPPDATA 'financial-privacy-restore-audit'
+py -3.12 scripts/privacy.py setup-local-audit $audit
 py -3.12 scripts/privacy.py mask 'C:\LocalWork\sample.xlsx' --output-dir 'C:\LocalWork\review-001'
-py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\PrivateVault\JOB.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore
+py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\PrivateVault\JOB.age' --output 'C:\LocalWork\restored.xlsx' --confirm-local-restore --restore-audit-dir $audit
 ```
 
 **Linux (shell):** run from the repository root. OS-level socket isolation is optional via `--strict-linux-isolation` before the subcommand and requires libseccomp.
@@ -49,14 +57,16 @@ py -3.12 scripts/privacy.py restore 'C:\LocalWork\review-001\masked.xlsx' 'C:\Pr
 python3.12 -m pip install -r requirements-reversible.txt
 PRIVACY_NATIVE_REQUIRE_AGE=1 python3.12 -m unittest discover -s tests -p 'test_native_reversible_cli.py' -v
 
-python3.12 scripts/privacy.py setup-local-keys
+python3.12 scripts/privacy.py setup-local-keys --encrypt-identity
+audit="$HOME/.financial-privacy-restore-audit"
+python3.12 scripts/privacy.py setup-local-audit "$audit"
 python3.12 scripts/privacy.py mask sample.xlsx --output-dir ./review-001
-python3.12 scripts/privacy.py restore ./review-001/masked.xlsx /private/vault/JOB.age --output ./restored.xlsx --confirm-local-restore
+python3.12 scripts/privacy.py restore ./review-001/masked.xlsx /private/vault/JOB.age --output ./restored.xlsx --confirm-local-restore --restore-audit-dir "$audit"
 ```
 
 ### How keys and recovery work
 
-- Generate the pair once on the authorized recovery account. `recipient.agepub` is the public key: it encrypts the recovery file and can be placed on the masking account after verifying its origin. `identity.agekey` is the private key: keep it only in the authorized recovery environment. Never share it with the recovery file. Losing it makes existing recovery files unrecoverable; if needed, back it up separately under restricted access.
+- Generate the pair once on the authorized recovery account. `recipient.agepub` is the public key: it encrypts the recovery file and can be placed on the masking account after verifying its origin. `identity.agekey.age` (legacy unencrypted format: `identity.agekey`) is the private key: keep it only in the authorized recovery environment. Never share it with the recovery file. Losing it makes existing recovery files unrecoverable; if needed, back it up separately under restricted access.
 - The default key directory is `%LOCALAPPDATA%\financial-privacy` on Windows, or `$XDG_CONFIG_HOME/financial-privacy/` (otherwise `~/.config/financial-privacy/`) on Linux. Windows verifies user-only access on the recovery key. Running two agents or two commands under the same account does not separate OS permissions.
 - For Excel, **the recovery file contains an encrypted copy of the entire original workbook**, not just a handful of values. Treat it as confidential as the original. Restore requires the exact, unchanged masked artifact and its corresponding encrypted file plus the private key. An edited or re-saved copy, including AI-generated revisions, cannot be used for restoration. Outputs do not overwrite existing files. Encryption and hash checks do not establish who created the pair; restore only files from a trusted handoff.
 

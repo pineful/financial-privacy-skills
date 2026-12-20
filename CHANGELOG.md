@@ -1,6 +1,27 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
+
+- Keep pasted birth-date tables protected across blank lines, page markers, subtotals, and quoted line breaks. Do not release dates after date-free filler rows; separate only explicitly recognized business-table headers. Added regression cases at both local masking and outbound checks.
+- Document the native XLSX route for preserving independently identified business dates in supported workbooks.
+
+- Separate explicitly owned dates and business numbers from nearby split-ID candidates when both fields and their separator are clear. Added local, source-bound, per-pair review for TXT/Markdown, prompts and XLSX. Hard identity checks and the independent outbound guard remain in force; ellipsis-separated groups no longer evade the shared scan.
+
+- Check nearby split Korean identity-number shapes without requiring a known label. A separately named trailing field cannot alone clear a suspicious pair. Compare punctuation and digit variants without rewriting input; continue to block unresolved fragments in local copies and outgoing prompts.
+
+- Normalize fullwidth forms for scanning without changing the source text or offsets. For potential Korean split IDs, resolve pairs before accepting ambiguous clock, count, or code labels. Keep explicitly unit-bearing values distinct and allow an immediately continued, separately owned field; do not carry that ownership across intervening lines. Uncovered candidates still block both the local copy and the staged AI request. Unlabelled prose and unrelated cells still require local review.
+
+- Evaluate numeric shape independently of printing style and use per-value ownership to distinguish explicit amounts, dates, times and operational fields without exempting the rest of an ID record.
+
+- Add an independent, fail-closed check for uncovered Korean ID fragments near an explicit record label. Report only local coordinates; block output and independently reject the affected staged AI prompt before transport.
+
+- Recognize more width-checked front/back Korean ID components inside a bounded labelled record (including inline tables, explicitly wrapped values, and real-name identifier labels), without joining unrelated fields.
+- Show one-based local line/column and review numbers for ambiguous customer labels; keep the exact source-bound approval and no-output-on-ambiguity rules.
+
+- Refine compact identifiers and consultation note review.
+- Add opt-in native age passphrase wrapping for new restore keys and minimal local audit records for explicit restore commands. Existing installations are not migrated.
+
+## v1.2.3 (2026-12-12 KST)
 
 - Distinguish ambiguous Korean business labels from confidently identified names, and ordinary branch-location references from customer addresses. Mask unresolved two-character customer-name candidates before rendering a preview, reporting a review count without logging the text. Add narrower patterns for dotted Korean IDs, compact identifiers, titled names, and building/unit and regional plate formats. Preserve explicitly labelled inquiry numbers and fixed-term generic products when no independent candidate overlaps.
 - Preserve strictly recognized consultation metadata; opt in to candidate-only review for TXT/XLSX note fields. Unknown TXT keys and direct identifier fields remain conservatively masked.

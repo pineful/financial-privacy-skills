@@ -58,9 +58,22 @@ jobs:
           PYCONTROL
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_python_first.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_native_reversible_cli.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_customer_label_review_cli.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_identity_pair_review_cli.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_ai_handoff.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_outbound_guard.py -v
+          python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_identity_followup.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_safe_projection.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_result_rehydration.py -v
           python evaluation/ci/fail_on_network.py python -m unittest discover -s tests -p test_local_job_broker.py -v
+      - name: Compare identity disclosure and work stoppage against frozen cases
+        run: python evaluation/ci/fail_on_network.py python evaluation/ci/identity_regressions.py
+      - name: Gate fixed and replayable rolling generated cohorts
+        env:
+          DIAGNOSTIC_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python evaluation/ci/fail_on_network.py python evaluation/ci/generated_identity_diagnostic.py \
+            --seeds 1 2 3 --count 400 --enforce-fixed-baseline --extra-seed "$((1000000000 + DIAGNOSTIC_RUN_NUMBER))"
       - name: Verify final 1000 synthetic records on Python route without sockets
         env:
           PRIVACY_NATIVE_REQUIRE_AGE: '1'
@@ -113,14 +126,32 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ine '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f') { throw 'age archive checksum mismatch' }
           Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'privacy-age')
           Join-Path $env:RUNNER_TEMP 'privacy-age\age' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          python -m pip install -r requirements-reversible.txt
+          python -m pip install -r requirements-reversible.txt PyYAML==6.0.4 python-docx==1.2.0 python-pptx==1.0.2
       - name: Verify local-only Windows path and reversible document roundtrips
         shell: pwsh
         run: |
           if ((age --version) -ne 'v1.4.0') { throw 'age runtime mismatch' }
           python -m unittest discover -s tests -p test_windows_local_security.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_structured_review.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_restore_attempt_audit.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_review_121_regression.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_split_identity_scope.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_feedback_v8.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_customer_label_review_cli.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_identity_pair_review_cli.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_ai_handoff.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_outbound_guard.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_identity_followup.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_feedback_v5.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

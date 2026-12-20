@@ -23,12 +23,12 @@ class Demo(unittest.TestCase):
         for lang,(label,name,status) in FIXTURES.items():
             with self.subTest(lang=lang):
                 ans=mask(lang,'token',self.root)
-                original=Path(ans['local_masked_file']).read_text()
+                original=Path(ans['local_masked_file']).read_text(encoding='utf-8')
                 self.assertIn(label,original)
                 self.assertNotIn(name,original)
                 receipt=restore(ans['job_id'],True,self.root)
                 self.assertNotIn(name,str(receipt))
-                self.assertIn(name,Path(receipt['local_file']).read_text())
+                self.assertIn(name,Path(receipt['local_file']).read_text(encoding='utf-8'))
     def test_no_confirmation_or_invalid_job(self):
         a=mask('ko','token',self.root)
         for args in [(a['job_id'],False),('../bad',True)]:
@@ -38,8 +38,8 @@ class Demo(unittest.TestCase):
         a=mask('ja','token',self.root)
         b=mask('en','token',self.root)
         target=Path(a['local_masked_file'])
-        orig=target.read_text()
-        for txt in [orig+' extra',orig+orig,Path(b['local_masked_file']).read_text()]:
+        orig=target.read_text(encoding='utf-8')
+        for txt in [orig+' extra',orig+orig,Path(b['local_masked_file']).read_text(encoding='utf-8')]:
             target.write_text(txt,encoding='utf-8')
             with self.assertRaises(ValueError):
                 restore(a['job_id'],True,self.root)
