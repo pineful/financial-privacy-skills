@@ -25,7 +25,7 @@ python scripts/reversible_file.py restore ./review-job/masked.txt /private/vault
   --output ./restored.txt --confirm-local-restore
 ```
 
-- 가림본과 복원표는 기본적으로 분리됩니다. 위의 `/private/vault/JOB.age`에는 명령의 `mapping` 필드에 표시된 파일명을 넣으세요. 기본 위치: Windows `%LOCALAPPDATA%/financial-privacy/mappings`, Linux `${XDG_CONFIG_HOME:-$HOME/.config}/financial-privacy/mappings`. 기존 비동기화 폴더를 `--vault-dir`로 지정할 수도 있습니다. 가리기에는 공개키만 필요합니다. 복원 개인키는 별도 전용 계정이나 승인된 오프라인 저장소로 보호하세요. 기존 `mapping.age`는 자동 이동하지 않으며 그대로 복원할 수 있습니다. 금액을 포함해 가리려면 `--mask-amounts`를 사용하세요.
+- 가림본과 복원표는 기본적으로 분리됩니다. 위의 `/private/vault/JOB.age`에는 명령의 `mapping` 필드에 표시된 파일명을 넣으세요. 기본 위치: Windows `%LOCALAPPDATA%/financial-privacy/mappings`, Linux `${XDG_CONFIG_HOME:-$HOME/.config}/financial-privacy/mappings`. 기존 비동기화 폴더를 `--vault-dir`로 지정할 수도 있습니다. 가리기에는 공개키만 필요합니다. 복원 개인키는 별도 전용 계정이나 승인된 오프라인 저장소로 보호하세요. 기존 `mapping.age`는 자동 이동하지 않으며 그대로 복원할 수 있습니다. 금액을 추가로 가릴 때는 `--mask-amounts`를 사용합니다. **붙여 넣은 TXT 금액의 한계:** 붙여 넣은 TXT 표에서는 열 제목이 `금액`이어도 `156000`처럼 숫자만 적힌 값은 `--mask-amounts`를 켜도 남을 수 있습니다. 숫자 모양만으로 금액, 수량, 업무번호를 구별할 수 없으므로 숫자를 일괄 가리지 않습니다. 민감한 금액은 지원되는 원본 XLSX를 내 PC에서 같은 옵션으로 처리하고, 가린 사본의 해당 열을 원본과 대조하세요. 확인할 수 없다면 공유하지 마세요. [로컬 확인 참고자료](review-pasted-amounts.ko.md)
 - 가린 사본의 정확한 바이트, 암호문 인증, 토큰의 발급 작업·중복·위치 및 복원 후 원본의 바이트를 모두 확인합니다. 변환표를 바꾸거나 결과를 수정·재저장하면 기본 복원은 보류합니다. 파일명 변경은 가능합니다. 기존 파일은 덮어쓰지 않습니다. 가장 안전하게는 서로 똑같은 버전의 가린 사본과 변환표를 함께 보관합니다.
 - 변환표의 암호화는 기밀성·암호문 변경 탐지를 제공합니다. 공개키를 가진 사람이 새 파일을 암호화할 수 있으므로, 이것만으로 업무 승인자 신원을 증명하지는 않습니다. 복원 작업의 권한과 두 파일의 전달 경로는 로컬 운영정책으로 검증해야 합니다. CLI의 승인 플래그 하나가 실제 권한 증명이나 서명을 대신하지 않습니다.
 - 일반 `restore`는 원본 바이트 복원 전용입니다. 편집된 TXT·XLSX 결과는 [편집 결과 복원](cloud-result-local-restore.ko.md)의 `plan-result`와 `restore-result`를 사용하세요. 확인된 토큰만 복원하며 사라진 값을 추측하지 않습니다.

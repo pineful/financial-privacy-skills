@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.3.1
+
+- Protect recognized person-name columns in pasted UTF-8 text tables. Do not trust a matching field count when an unquoted memo can shift a name; nearby business text may be masked when the alignment cannot be established.
+- Preserve a narrowly recognized standalone note between table sections and distinguish a clearly labeled amount from mixed text in a damaged CSV record. Keep the existing amount policy for bare numbers in pasted TXT.
+- Document the pasted-amount limitation and a local column/record review workflow in Korean, English, and Japanese. Add Linux and native Windows coverage for the name-column cases; use supported original XLSX for sensitive bare-number amounts and inspect the review copy.
+
 ## v1.3.0
 
 - Keep pasted birth-date tables protected across blank lines, page markers, subtotals, and quoted line breaks. Do not release dates after date-free filler rows; separate only explicitly recognized business-table headers. Added regression cases at both local masking and outbound checks.
