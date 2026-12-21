@@ -170,6 +170,7 @@ DOB_SHORT=re.compile(r'(?<!\d)(\d{6}|\d{8})(?!\d)')
 DOB_HINT=re.compile(r'생년월일|출생(?:일|일자)?|생일|태어[난났]|DOB|date of birth',re.I)
 # Birth columns are defined once, with the identity pair review.
 from birth_column import dob_columns
+from name_column import name_columns
 MAIL=re.compile(r'(?<![\w.+-])[\w.+-]+@[a-z0-9.-]+\.[a-z]{2,}(?![a-z0-9])',re.I)
 # Candidate-only rules. Do not validate an identity or infer a bank from punctuation.
 GROUPED_ID = re.compile(r'(?<![0-9])[0-9]{2,6}(?:[ \t]*'+DASH+r'[ \t]*[0-9]{2,8}){2,4}(?![0-9]|[ \t]*'+DASH+r'[ \t]*[0-9])')
@@ -181,8 +182,20 @@ INTL_MOBILE = re.compile(r'(?<![0-9])\+82[ \t.\-]*(?:\(0\)[ \t.\-]*)?1[016789][ 
 PERSON_HONOR = re.compile(
     r'(?<![\w])(?P<name>(?:'+SURNAMES+r')[가-힣]{1,3}?|[가-힣]{2}(?=[ \t]+(?:고객|씨|님)))'
     r'(?P<gap>[ \t]*)(?P<honor>고객(?:님)?|씨|님|\([0-9]{1,3}세\))'+ATTACHED_END)
+_CUSTOMER_SET_DETERMINERS = frozenset((
+    '아래','위의','모든','이번','다음','대상','일부','나머지','다른','여러','최근','이전',
+    '오늘','어제','내일','금일','당일','기타','이들',
+))
+_CUSTOMER_SET_NOUN = re.compile(
+    r'[ \t]+(?:명단|목록|자료|데이터|표|리스트)(?:[을를의은는이가도])?(?![\w])'
+)
+
+
 def customer_category(match):
-    return match['honor'].startswith('고객') and match['name'] in CUSTOMER_CATEGORIES
+    honor, name = match['honor'], match['name']
+    return (honor.startswith('고객') and name in CUSTOMER_CATEGORIES
+            or honor == '고객' and name in _CUSTOMER_SET_DETERMINERS
+            and _CUSTOMER_SET_NOUN.match(match.string, match.end()) is not None)
 
 
 def uncertain_customer_name(match):
@@ -299,6 +312,9 @@ def local_candidates(text, *, mask_amounts=False):
                 add(m,'PERSON_CONTEXT','name')
     for m in LABELED_PERSON.finditer(text):
         if m['name'] not in NOT_PERSON | NON_NAME_FIELD_VALUE:add(m,'PERSON_CONTEXT','name')
+    # A pasted table keeps its name header but not the "성명:" label.
+    table_names=set(name_columns(text, mask_amounts=mask_amounts))
+    for a,b in table_names:hits.append((a,b,'PERSON_CONTEXT'))
     for m in KOREAN_ID_LABELED.finditer(text):add(m,'KOREAN_ID_CANDIDATE','value')
     for a,b in id_component_spans(text):
         hits.append((a,b,'KOREAN_ID_CANDIDATE'))
@@ -431,7 +447,9 @@ def local_candidates(text, *, mask_amounts=False):
         nearby=text[max(0,m.start()-36):min(len(text),m.end()+16)]
         if not valid_date(y,mo,d):continue
         if DOB_HINT.search(nearby) or in_column(m) or re.match(r'[ \t]*생(?![가-힣])',text[m.end():]):add(m,'BIRTH_DATE')
-        elif any(k.startswith('PERSON_') and 0<=m.start()-b<=16 and not re.search(r'[\n.!?]',text[b:m.start()]) for a,b,k in hits):
+        # In a pasted table the header names each column, so a date beside a
+        # name cell is read by its own column, not by proximity.
+        elif any(k.startswith('PERSON_') and (a,b) not in table_names and 0<=m.start()-b<=16 and not re.search(r'[\n.!?]',text[b:m.start()]) for a,b,k in hits):
             add(m,'DATE_CANDIDATE')
     for m in DOB_SHORT.finditer(text):
         if not (DOB_HINT.search(text[max(0,m.start()-24):m.start()]) or in_column(m)):continue
